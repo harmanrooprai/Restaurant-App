@@ -1,0 +1,171 @@
+package com.harman.restaurantfinderplus.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.harman.restaurantfinderplus.data.Restaurant
+import com.harman.restaurantfinderplus.ui.RestaurantViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RestaurantListScreen(
+    viewModel: RestaurantViewModel,
+    onRestaurantClick: (Long) -> Unit
+) {
+    val restaurants by viewModel.restaurants.collectAsStateWithLifecycle()
+    val cuisines by viewModel.cuisines.collectAsStateWithLifecycle()
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("Restaurant Finder+") }) }
+    ) { innerPadding ->
+        Column(modifier = Modifier.padding(innerPadding)) {
+            OutlinedTextField(
+                value = filter.query,
+                onValueChange = viewModel::onQueryChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                placeholder = { Text("Search by name or cuisine") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true
+            )
+
+            LazyRow(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = filter.favoritesOnly,
+                        onClick = { viewModel.onFavoritesOnlyChange(!filter.favoritesOnly) },
+                        label = { Text("Favorites") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = filter.visitedOnly,
+                        onClick = { viewModel.onVisitedOnlyChange(!filter.visitedOnly) },
+                        label = { Text("Visited") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = filter.cuisine.isEmpty(),
+                        onClick = { viewModel.onCuisineChange("") },
+                        label = { Text("All cuisines") }
+                    )
+                }
+                items(cuisines) { cuisine ->
+                    FilterChip(
+                        selected = filter.cuisine == cuisine,
+                        onClick = {
+                            viewModel.onCuisineChange(if (filter.cuisine == cuisine) "" else cuisine)
+                        },
+                        label = { Text(cuisine) }
+                    )
+                }
+            }
+
+            if (restaurants.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp)
+                ) {
+                    Text(
+                        "No restaurants match your filters yet.",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(restaurants, key = { it.id }) { restaurant ->
+                        RestaurantRow(
+                            restaurant = restaurant,
+                            onClick = { onRestaurantClick(restaurant.id) },
+                            onToggleFavorite = { viewModel.toggleFavorite(restaurant) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestaurantRow(
+    restaurant: Restaurant,
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth(),
+        onClick = onClick,
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.padding(end = 8.dp)) {
+                Text(restaurant.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${restaurant.cuisine} · ${restaurant.address}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Row {
+                if (restaurant.isVisited) {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = "Visited",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        imageVector = if (restaurant.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = "Toggle favorite",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
