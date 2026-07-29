@@ -1,5 +1,7 @@
 package com.harman.restaurantfinderplus.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -21,17 +24,26 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.harman.restaurantfinderplus.data.DeviceLocationProvider
 import com.harman.restaurantfinderplus.data.Restaurant
+import com.harman.restaurantfinderplus.ui.RefreshUiState
 import com.harman.restaurantfinderplus.ui.RestaurantViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,11 +55,61 @@ fun RestaurantListScreen(
     val restaurants by viewModel.restaurants.collectAsStateWithLifecycle()
     val cuisines by viewModel.cuisines.collectAsStateWithLifecycle()
     val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val refreshState by viewModel.refresh.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // The system dialog is the only way to get location access, and the result arrives
+    // asynchronously - so the search is kicked off from the callback, not inline.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.any { it }) {
+            viewModel.searchNearMe()
+        } else {
+            viewModel.onLocationPermissionDenied()
+        }
+    }
+
+    LaunchedEffect(refreshState) {
+        val message = when (val state = refreshState) {
+            is RefreshUiState.Message -> state.text
+            is RefreshUiState.Error -> state.text
+            else -> null
+        }
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            viewModel.dismissRefreshMessage()
+        }
+    }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Restaurant Finder+") }) }
+        topBar = {
+            TopAppBar(
+                title = { Text("Restaurant Finder+") },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            if (viewModel.hasLocationPermission()) {
+                                viewModel.searchNearMe()
+                            } else {
+                                permissionLauncher.launch(DeviceLocationProvider.PERMISSIONS)
+                            }
+                        },
+                        enabled = refreshState !is RefreshUiState.Loading
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = "Search near me")
+                    }
+                }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Column(modifier = Modifier.padding(innerPadding)) {
+            if (refreshState is RefreshUiState.Loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
             OutlinedTextField(
                 value = filter.query,
                 onValueChange = viewModel::onQueryChange,
@@ -96,16 +158,7 @@ fun RestaurantListScreen(
             }
 
             if (restaurants.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp)
-                ) {
-                    Text(
-                        "No restaurants match your filters yet.",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                }
+                EmptyState(isFiltered = filter.isActive)
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -126,14 +179,34 @@ fun RestaurantListScreen(
 }
 
 @Composable
+private fun EmptyState(isFiltered: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = if (isFiltered) {
+                "No restaurants match your filters."
+            } else {
+                "No restaurants yet. Tap the location button to find places near you."
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 private fun RestaurantRow(
     restaurant: Restaurant,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
@@ -141,16 +214,17 @@ private fun RestaurantRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(end = 8.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(restaurant.name, style = MaterialTheme.typography.titleMedium)
                 Text(
                     "${restaurant.cuisine} · ${restaurant.address}",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 if (restaurant.isVisited) {
                     Icon(
                         Icons.Filled.CheckCircle,
@@ -160,7 +234,11 @@ private fun RestaurantRow(
                 }
                 IconButton(onClick = onToggleFavorite) {
                     Icon(
-                        imageVector = if (restaurant.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        imageVector = if (restaurant.isFavorite) {
+                            Icons.Filled.Favorite
+                        } else {
+                            Icons.Filled.FavoriteBorder
+                        },
                         contentDescription = "Toggle favorite",
                         tint = MaterialTheme.colorScheme.primary
                     )

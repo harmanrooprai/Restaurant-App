@@ -3,8 +3,10 @@ package com.harman.restaurantfinderplus.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.harman.restaurantfinderplus.data.RefreshResult
 import com.harman.restaurantfinderplus.data.Restaurant
 import com.harman.restaurantfinderplus.data.RestaurantRepository
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +21,19 @@ data class RestaurantFilterState(
     val favoritesOnly: Boolean = false,
     val visitedOnly: Boolean = false,
     val cuisine: String = ""
-)
+) {
+    /** Lets the empty state distinguish "nothing matched" from "nothing saved yet". */
+    val isActive: Boolean
+        get() = query.isNotEmpty() || favoritesOnly || visitedOnly || cuisine.isNotEmpty()
+}
+
+/** What the list screen should show about the most recent network call. */
+sealed interface RefreshUiState {
+    data object Idle : RefreshUiState
+    data object Loading : RefreshUiState
+    data class Message(val text: String) : RefreshUiState
+    data class Error(val text: String) : RefreshUiState
+}
 
 /**
  * MVVM: the ViewModel exposes UI state as Flow/StateFlow and survives configuration
@@ -32,6 +46,9 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     private val filterState = MutableStateFlow(RestaurantFilterState())
     val filter: StateFlow<RestaurantFilterState> = filterState.asStateFlow()
+
+    private val refreshState = MutableStateFlow<RefreshUiState>(RefreshUiState.Idle)
+    val refresh: StateFlow<RefreshUiState> = refreshState.asStateFlow()
 
     // flatMapLatest re-runs the DB query whenever the filter changes and cancels the
     // previous query's collection, so rapid typing in the search bar doesn't pile up
@@ -71,6 +88,46 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         filterState.update { it.copy(cuisine = cuisine) }
     }
 
+    fun hasLocationPermission(): Boolean = repository.hasLocationPermission()
+
+    fun searchNearMe() {
+        if (refreshState.value is RefreshUiState.Loading) return
+
+        viewModelScope.launch {
+            refreshState.value = RefreshUiState.Loading
+            refreshState.value = when (val result = repository.refreshNearby()) {
+                is RefreshResult.Success -> RefreshUiState.Message(
+                    when {
+                        result.added == 0 && result.updated == 0 ->
+                            "No restaurants found nearby in OpenStreetMap"
+                        result.added == 0 ->
+                            "Refreshed ${result.updated} nearby restaurants"
+                        else ->
+                            "Added ${result.added} nearby restaurants"
+                    }
+                )
+
+                RefreshResult.UsedCache ->
+                    RefreshUiState.Message("Showing recently fetched results")
+
+                RefreshResult.NoLocation ->
+                    RefreshUiState.Error("Couldn't get your location. Is location turned on?")
+
+                is RefreshResult.Failure ->
+                    RefreshUiState.Error(result.message)
+            }
+        }
+    }
+
+    fun onLocationPermissionDenied() {
+        refreshState.value =
+            RefreshUiState.Error("Location permission is needed to search near you")
+    }
+
+    fun dismissRefreshMessage() {
+        refreshState.value = RefreshUiState.Idle
+    }
+
     fun toggleFavorite(restaurant: Restaurant) {
         viewModelScope.launch { repository.setFavorite(restaurant, !restaurant.isFavorite) }
     }
@@ -83,8 +140,12 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         viewModelScope.launch { repository.updateNote(restaurant, note) }
     }
 
-    fun restaurantById(id: Long): StateFlow<Restaurant?> =
-        repository.getById(id).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    /**
+     * Returns a cold Flow rather than a StateFlow: the detail screen calls this during
+     * composition, and stateIn() would start a fresh coroutine in viewModelScope on every
+     * recomposition, leaking one collector per frame.
+     */
+    fun restaurantById(id: Long): Flow<Restaurant?> = repository.getById(id)
 
     class Factory(private val repository: RestaurantRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

@@ -1,6 +1,7 @@
 package com.harman.restaurantfinderplus
 
 import android.app.Application
+import com.harman.restaurantfinderplus.data.DeviceLocationProvider
 import com.harman.restaurantfinderplus.data.RestaurantDatabase
 import com.harman.restaurantfinderplus.data.RestaurantRepository
 
@@ -11,6 +12,9 @@ import com.harman.restaurantfinderplus.data.RestaurantRepository
  */
 class RestaurantFinderApp : Application() {
     val repository: RestaurantRepository by lazy {
-        RestaurantRepository(RestaurantDatabase.getInstance(this).restaurantDao())
+        RestaurantRepository(
+            database = RestaurantDatabase.getInstance(this),
+            locationProvider = DeviceLocationProvider(this)
+        )
     }
 }

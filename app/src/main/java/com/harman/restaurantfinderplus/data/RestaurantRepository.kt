@@ -1,13 +1,34 @@
 package com.harman.restaurantfinderplus.data
 
+import android.location.Location
+import androidx.room.withTransaction
+import com.harman.restaurantfinderplus.data.remote.OsmMapper
+import com.harman.restaurantfinderplus.data.remote.OverpassApi
+import com.harman.restaurantfinderplus.data.remote.OverpassClient
+import com.harman.restaurantfinderplus.data.remote.OverpassQueries
 import kotlinx.coroutines.flow.Flow
 
+/** Outcome of a live OSM refresh, so the UI can say something specific. */
+sealed interface RefreshResult {
+    data class Success(val added: Int, val updated: Int) : RefreshResult
+    data object UsedCache : RefreshResult
+    data object NoLocation : RefreshResult
+    data class Failure(val message: String) : RefreshResult
+}
+
 /**
- * Sits between the ViewModel and the DAO. Today it's a thin pass-through, but this is
- * where Phase 2's "merge OSM results into Room" logic and any future data-source
- * switching will live, without the ViewModel needing to know where data comes from.
+ * Sits between the ViewModel and the data sources. The ViewModel never learns whether a
+ * restaurant came from the seeded sample set or from a live Overpass call - it just
+ * observes Room, which is also what makes fetched results searchable offline.
  */
-class RestaurantRepository(private val dao: RestaurantDao) {
+class RestaurantRepository(
+    private val database: RestaurantDatabase,
+    private val locationProvider: DeviceLocationProvider,
+    private val api: OverpassApi = OverpassClient.api
+) {
+    private val dao: RestaurantDao = database.restaurantDao()
+
+    private var lastRefresh: RefreshMarker? = null
 
     suspend fun seedIfEmpty() {
         if (dao.count() == 0) {
@@ -36,5 +57,111 @@ class RestaurantRepository(private val dao: RestaurantDao) {
 
     suspend fun updateNote(restaurant: Restaurant, note: String) {
         dao.update(restaurant.copy(personalNote = note))
+    }
+
+    fun hasLocationPermission(): Boolean = locationProvider.hasPermission()
+
+    /**
+     * Fetches restaurants near the device and merges them into Room.
+     *
+     * Results are only ever added to the local database, never used to replace it, so
+     * previously fetched places stay searchable when offline.
+     */
+    suspend fun refreshNearby(radiusMeters: Int = DEFAULT_RADIUS_METERS): RefreshResult {
+        val location = locationProvider.currentLocation() ?: return RefreshResult.NoLocation
+        return refreshAround(location.latitude, location.longitude, radiusMeters)
+    }
+
+    suspend fun refreshAround(
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Int = DEFAULT_RADIUS_METERS
+    ): RefreshResult {
+        if (isRedundant(latitude, longitude)) return RefreshResult.UsedCache
+
+        val response = try {
+            api.query(
+                OverpassClient.queryBody(
+                    OverpassQueries.nearbyRestaurants(latitude, longitude, radiusMeters)
+                )
+            )
+        } catch (e: Exception) {
+            // Overpass returns HTML error pages and 429/504s under load, which surface as
+            // parse or IO failures rather than anything structured worth branching on.
+            return RefreshResult.Failure(e.message ?: "Could not reach OpenStreetMap")
+        }
+
+        val fetched = OsmMapper.toRestaurants(response)
+        if (fetched.isEmpty()) {
+            markRefreshed(latitude, longitude)
+            return RefreshResult.Success(added = 0, updated = 0)
+        }
+
+        val counts = upsert(fetched)
+        markRefreshed(latitude, longitude)
+        return counts
+    }
+
+    /**
+     * Splits the fetched batch into rows that already exist locally and genuinely new
+     * ones, in a single transaction so a mid-way failure can't leave a partial import.
+     */
+    private suspend fun upsert(fetched: List<Restaurant>): RefreshResult.Success =
+        database.withTransaction {
+            val fetchedIds = fetched.mapNotNull { it.osmId }
+            val existing = fetchedIds.chunked(SQLITE_VARIABLE_LIMIT)
+                .flatMap { dao.existingOsmIds(it) }
+                .toSet()
+
+            val (toUpdate, toInsert) = fetched.partition { it.osmId in existing }
+
+            toUpdate.forEach { restaurant ->
+                dao.updateOsmFields(
+                    osmId = restaurant.osmId ?: return@forEach,
+                    name = restaurant.name,
+                    cuisine = restaurant.cuisine,
+                    address = restaurant.address,
+                    latitude = restaurant.latitude,
+                    longitude = restaurant.longitude
+                )
+            }
+            dao.insertAll(toInsert)
+
+            RefreshResult.Success(added = toInsert.size, updated = toUpdate.size)
+        }
+
+    /**
+     * OSM asks clients not to hammer their servers. Re-querying the same neighbourhood
+     * seconds later would return near-identical data, so serve the cached rows instead.
+     */
+    private fun isRedundant(latitude: Double, longitude: Double): Boolean {
+        val previous = lastRefresh ?: return false
+        if (System.currentTimeMillis() - previous.timestamp > MIN_REFRESH_INTERVAL_MS) return false
+
+        val distance = FloatArray(1)
+        Location.distanceBetween(
+            previous.latitude, previous.longitude, latitude, longitude, distance
+        )
+        return distance[0] < MIN_MOVE_METERS
+    }
+
+    private fun markRefreshed(latitude: Double, longitude: Double) {
+        lastRefresh = RefreshMarker(latitude, longitude, System.currentTimeMillis())
+    }
+
+    private data class RefreshMarker(
+        val latitude: Double,
+        val longitude: Double,
+        val timestamp: Long
+    )
+
+    companion object {
+        const val DEFAULT_RADIUS_METERS = 2_000
+
+        private const val MIN_REFRESH_INTERVAL_MS = 60_000L
+        private const val MIN_MOVE_METERS = 250f
+
+        // SQLite caps host parameters per statement, so IN clauses are chunked.
+        private const val SQLITE_VARIABLE_LIMIT = 900
     }
 }

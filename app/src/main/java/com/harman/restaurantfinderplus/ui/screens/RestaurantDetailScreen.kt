@@ -36,7 +36,9 @@ fun RestaurantDetailScreen(
     restaurantId: Long,
     onBack: () -> Unit
 ) {
-    val restaurant by viewModel.restaurantById(restaurantId).collectAsStateWithLifecycle()
+    // remember(id) so recomposition reuses the same Flow instead of rebuilding a query.
+    val restaurantFlow = remember(restaurantId) { viewModel.restaurantById(restaurantId) }
+    val restaurant by restaurantFlow.collectAsStateWithLifecycle(initialValue = null)
 
     var noteText by remember { mutableStateOf("") }
     LaunchedEffect(restaurant?.id) {

@@ -46,4 +46,34 @@ interface RestaurantDao {
 
     @Query("SELECT COUNT(*) FROM restaurants")
     suspend fun count(): Int
+
+    @Query("SELECT osmId FROM restaurants WHERE osmId IN (:osmIds)")
+    suspend fun existingOsmIds(osmIds: List<Long>): List<Long>
+
+    /**
+     * Refreshes only the fields that OSM owns.
+     *
+     * A plain REPLACE insert would delete the existing row and write a new one, silently
+     * destroying the user's favorite/visited/note values for any place they'd already
+     * saved. Updating named columns leaves those untouched.
+     */
+    @Query(
+        """
+        UPDATE restaurants
+        SET name = :name,
+            cuisine = :cuisine,
+            address = :address,
+            latitude = :latitude,
+            longitude = :longitude
+        WHERE osmId = :osmId
+        """
+    )
+    suspend fun updateOsmFields(
+        osmId: Long,
+        name: String,
+        cuisine: String,
+        address: String,
+        latitude: Double,
+        longitude: Double
+    )
 }
