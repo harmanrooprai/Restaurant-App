@@ -26,11 +26,11 @@ data class Restaurant(
     val isFavorite: Boolean = false,
     val isVisited: Boolean = false,
     val personalNote: String = "",
-    // "sample" for seeded dev data, "osm" for restaurants fetched from OpenStreetMap.
-    val sourceType: String = SOURCE_SAMPLE
+    // Where the row came from. Every restaurant is fetched from OpenStreetMap now that
+    // the seeded development data has been removed.
+    val sourceType: String = SOURCE_OSM
 ) {
     companion object {
-        const val SOURCE_SAMPLE = "sample"
         const val SOURCE_OSM = "osm"
     }
 }

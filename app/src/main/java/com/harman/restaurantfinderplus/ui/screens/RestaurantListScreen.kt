@@ -28,6 +28,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -45,6 +48,7 @@ import com.harman.restaurantfinderplus.data.DeviceLocationProvider
 import com.harman.restaurantfinderplus.data.Restaurant
 import com.harman.restaurantfinderplus.ui.RefreshUiState
 import com.harman.restaurantfinderplus.ui.RestaurantViewModel
+import com.harman.restaurantfinderplus.ui.SearchRadius
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +60,7 @@ fun RestaurantListScreen(
     val cuisines by viewModel.cuisines.collectAsStateWithLifecycle()
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val refreshState by viewModel.refresh.collectAsStateWithLifecycle()
+    val radius by viewModel.radius.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -121,8 +126,31 @@ fun RestaurantListScreen(
                 singleLine = true
             )
 
+            Text(
+                text = "Search range",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)
+            )
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                SearchRadius.entries.forEachIndexed { index, option ->
+                    SegmentedButton(
+                        selected = radius == option,
+                        onClick = { viewModel.onRadiusChange(option) },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = SearchRadius.entries.size
+                        ),
+                        label = { Text(option.label) }
+                    )
+                }
+            }
+
             LazyRow(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {

@@ -30,12 +30,6 @@ class RestaurantRepository(
 
     private var lastRefresh: RefreshMarker? = null
 
-    suspend fun seedIfEmpty() {
-        if (dao.count() == 0) {
-            dao.insertAll(SampleData.restaurants)
-        }
-    }
-
     fun search(
         query: String = "",
         favoritesOnly: Boolean = false,
@@ -77,7 +71,7 @@ class RestaurantRepository(
         longitude: Double,
         radiusMeters: Int = DEFAULT_RADIUS_METERS
     ): RefreshResult {
-        if (isRedundant(latitude, longitude)) return RefreshResult.UsedCache
+        if (isRedundant(latitude, longitude, radiusMeters)) return RefreshResult.UsedCache
 
         val response = try {
             api.query(
@@ -93,12 +87,12 @@ class RestaurantRepository(
 
         val fetched = OsmMapper.toRestaurants(response)
         if (fetched.isEmpty()) {
-            markRefreshed(latitude, longitude)
+            markRefreshed(latitude, longitude, radiusMeters)
             return RefreshResult.Success(added = 0, updated = 0)
         }
 
         val counts = upsert(fetched)
-        markRefreshed(latitude, longitude)
+        markRefreshed(latitude, longitude, radiusMeters)
         return counts
     }
 
@@ -133,10 +127,14 @@ class RestaurantRepository(
     /**
      * OSM asks clients not to hammer their servers. Re-querying the same neighbourhood
      * seconds later would return near-identical data, so serve the cached rows instead.
+     *
+     * Asking for a wider radius is never redundant - it covers ground the previous query
+     * didn't reach. Narrowing is, because those rows are already in the database.
      */
-    private fun isRedundant(latitude: Double, longitude: Double): Boolean {
+    private fun isRedundant(latitude: Double, longitude: Double, radiusMeters: Int): Boolean {
         val previous = lastRefresh ?: return false
         if (System.currentTimeMillis() - previous.timestamp > MIN_REFRESH_INTERVAL_MS) return false
+        if (radiusMeters > previous.radiusMeters) return false
 
         val distance = FloatArray(1)
         Location.distanceBetween(
@@ -145,13 +143,14 @@ class RestaurantRepository(
         return distance[0] < MIN_MOVE_METERS
     }
 
-    private fun markRefreshed(latitude: Double, longitude: Double) {
-        lastRefresh = RefreshMarker(latitude, longitude, System.currentTimeMillis())
+    private fun markRefreshed(latitude: Double, longitude: Double, radiusMeters: Int) {
+        lastRefresh = RefreshMarker(latitude, longitude, radiusMeters, System.currentTimeMillis())
     }
 
     private data class RefreshMarker(
         val latitude: Double,
         val longitude: Double,
+        val radiusMeters: Int,
         val timestamp: Long
     )
 

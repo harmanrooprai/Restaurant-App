@@ -27,6 +27,19 @@ data class RestaurantFilterState(
         get() = query.isNotEmpty() || favoritesOnly || visitedOnly || cuisine.isNotEmpty()
 }
 
+/**
+ * How far out to search. Discrete steps rather than a free slider: the area covered grows
+ * with the square of the radius, so 5 km in a dense city is already a large Overpass
+ * query, and fixed values keep results cacheable instead of generating a slightly
+ * different request on every drag.
+ */
+enum class SearchRadius(val meters: Int, val label: String) {
+    HALF_KM(500, "500 m"),
+    ONE_KM(1_000, "1 km"),
+    TWO_KM(2_000, "2 km"),
+    FIVE_KM(5_000, "5 km")
+}
+
 /** What the list screen should show about the most recent network call. */
 sealed interface RefreshUiState {
     data object Idle : RefreshUiState
@@ -50,6 +63,9 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     private val refreshState = MutableStateFlow<RefreshUiState>(RefreshUiState.Idle)
     val refresh: StateFlow<RefreshUiState> = refreshState.asStateFlow()
 
+    private val radiusState = MutableStateFlow(SearchRadius.TWO_KM)
+    val radius: StateFlow<SearchRadius> = radiusState.asStateFlow()
+
     // flatMapLatest re-runs the DB query whenever the filter changes and cancels the
     // previous query's collection, so rapid typing in the search bar doesn't pile up
     // stale in-flight queries.
@@ -67,10 +83,6 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     val cuisines: StateFlow<List<String>> = repository.getAllCuisines()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    init {
-        viewModelScope.launch { repository.seedIfEmpty() }
-    }
 
     fun onQueryChange(query: String) {
         filterState.update { it.copy(query = query) }
@@ -90,20 +102,27 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     fun hasLocationPermission(): Boolean = repository.hasLocationPermission()
 
+    fun onRadiusChange(radius: SearchRadius) {
+        radiusState.value = radius
+    }
+
     fun searchNearMe() {
         if (refreshState.value is RefreshUiState.Loading) return
 
+        val selectedRadius = radiusState.value
         viewModelScope.launch {
             refreshState.value = RefreshUiState.Loading
-            refreshState.value = when (val result = repository.refreshNearby()) {
+            refreshState.value = when (
+                val result = repository.refreshNearby(selectedRadius.meters)
+            ) {
                 is RefreshResult.Success -> RefreshUiState.Message(
                     when {
                         result.added == 0 && result.updated == 0 ->
-                            "No restaurants found nearby in OpenStreetMap"
+                            "No restaurants found within ${selectedRadius.label}"
                         result.added == 0 ->
-                            "Refreshed ${result.updated} nearby restaurants"
+                            "Refreshed ${result.updated} restaurants within ${selectedRadius.label}"
                         else ->
-                            "Added ${result.added} nearby restaurants"
+                            "Added ${result.added} restaurants within ${selectedRadius.label}"
                     }
                 )
 

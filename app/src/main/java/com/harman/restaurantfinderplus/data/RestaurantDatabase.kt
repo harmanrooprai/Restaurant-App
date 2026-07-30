@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * gives compile-time checked SQL, and returns Flow so the UI updates automatically when
  * the underlying rows change - no manual cursor handling or listener wiring.
  */
-@Database(entities = [Restaurant::class], version = 2, exportSchema = false)
+@Database(entities = [Restaurant::class], version = 3, exportSchema = false)
 abstract class RestaurantDatabase : RoomDatabase() {
 
     abstract fun restaurantDao(): RestaurantDao
@@ -40,6 +40,17 @@ abstract class RestaurantDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Clears the seeded development restaurants, which are no longer inserted for new
+         * installs. Done as a migration so it runs exactly once per existing database
+         * rather than on every launch. 'sample' is the retired sourceType value.
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM restaurants WHERE sourceType = 'sample'")
+            }
+        }
+
         fun getInstance(context: Context): RestaurantDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -47,7 +58,7 @@ abstract class RestaurantDatabase : RoomDatabase() {
                     RestaurantDatabase::class.java,
                     "restaurant_finder.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -35,17 +35,16 @@ interface RestaurantDao {
     @Query("SELECT DISTINCT cuisine FROM restaurants ORDER BY cuisine ASC")
     fun getAllCuisines(): Flow<List<String>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * IGNORE rather than REPLACE: callers only pass rows they've already determined are
+     * new, so a conflict here means a concurrent refresh beat us to it. Skipping is safe,
+     * whereas REPLACE would delete the winning row and take any user edits with it.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(restaurants: List<Restaurant>)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(restaurant: Restaurant): Long
 
     @Update
     suspend fun update(restaurant: Restaurant)
-
-    @Query("SELECT COUNT(*) FROM restaurants")
-    suspend fun count(): Int
 
     @Query("SELECT osmId FROM restaurants WHERE osmId IN (:osmIds)")
     suspend fun existingOsmIds(osmIds: List<Long>): List<Long>
