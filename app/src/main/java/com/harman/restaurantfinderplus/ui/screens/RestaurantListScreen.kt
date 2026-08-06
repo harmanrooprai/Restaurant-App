@@ -20,12 +20,16 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -38,17 +42,27 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.harman.restaurantfinderplus.data.DeviceLocationProvider
-import com.harman.restaurantfinderplus.data.Restaurant
 import com.harman.restaurantfinderplus.ui.RefreshUiState
+import com.harman.restaurantfinderplus.ui.RestaurantListItem
 import com.harman.restaurantfinderplus.ui.RestaurantViewModel
 import com.harman.restaurantfinderplus.ui.SearchRadius
+import com.harman.restaurantfinderplus.ui.SortOrder
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** What to do once the location permission dialog comes back granted. */
+private enum class PendingLocationAction { SEARCH, SORT_BY_DISTANCE }
+
+private const val ALL_CUISINES = ""
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,18 +75,35 @@ fun RestaurantListScreen(
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val refreshState by viewModel.refresh.collectAsStateWithLifecycle()
     val radius by viewModel.radius.collectAsStateWithLifecycle()
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // The system dialog is the only way to get location access, and the result arrives
-    // asynchronously - so the search is kicked off from the callback, not inline.
+    // Both the location button and the distance sort need permission, and the dialog
+    // result arrives asynchronously - so remember which one asked for it.
+    var pendingAction by remember { mutableStateOf<PendingLocationAction?>(null) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { granted ->
         if (granted.values.any { it }) {
-            viewModel.searchNearMe()
+            when (pendingAction) {
+                PendingLocationAction.SEARCH -> viewModel.searchNearMe()
+                PendingLocationAction.SORT_BY_DISTANCE -> viewModel.onSortChange(SortOrder.DISTANCE)
+                null -> Unit
+            }
         } else {
             viewModel.onLocationPermissionDenied()
+        }
+        pendingAction = null
+    }
+
+    fun withLocationPermission(action: PendingLocationAction, onGranted: () -> Unit) {
+        if (viewModel.hasLocationPermission()) {
+            onGranted()
+        } else {
+            pendingAction = action
+            permissionLauncher.launch(DeviceLocationProvider.PERMISSIONS)
         }
     }
 
@@ -95,10 +126,8 @@ fun RestaurantListScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            if (viewModel.hasLocationPermission()) {
+                            withLocationPermission(PendingLocationAction.SEARCH) {
                                 viewModel.searchNearMe()
-                            } else {
-                                permissionLauncher.launch(DeviceLocationProvider.PERMISSIONS)
                             }
                         },
                         enabled = refreshState !is RefreshUiState.Loading
@@ -129,7 +158,7 @@ fun RestaurantListScreen(
             Text(
                 text = "Search range",
                 style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)
+                modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)
             )
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
@@ -149,8 +178,40 @@ fun RestaurantListScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Dropdown(
+                    label = "Cuisine",
+                    selectedLabel = filter.cuisine.ifEmpty { "All cuisines" },
+                    options = listOf(ALL_CUISINES) + cuisines,
+                    optionLabel = { it.ifEmpty { "All cuisines" } },
+                    onSelect = viewModel::onCuisineChange,
+                    modifier = Modifier.weight(1f)
+                )
+                Dropdown(
+                    label = "Sort by",
+                    selectedLabel = sort.label,
+                    options = SortOrder.entries,
+                    optionLabel = { it.label },
+                    onSelect = { selected ->
+                        if (selected == SortOrder.DISTANCE) {
+                            withLocationPermission(PendingLocationAction.SORT_BY_DISTANCE) {
+                                viewModel.onSortChange(selected)
+                            }
+                        } else {
+                            viewModel.onSortChange(selected)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             LazyRow(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
@@ -167,22 +228,6 @@ fun RestaurantListScreen(
                         label = { Text("Visited") }
                     )
                 }
-                item {
-                    FilterChip(
-                        selected = filter.cuisine.isEmpty(),
-                        onClick = { viewModel.onCuisineChange("") },
-                        label = { Text("All cuisines") }
-                    )
-                }
-                items(cuisines) { cuisine ->
-                    FilterChip(
-                        selected = filter.cuisine == cuisine,
-                        onClick = {
-                            viewModel.onCuisineChange(if (filter.cuisine == cuisine) "" else cuisine)
-                        },
-                        label = { Text(cuisine) }
-                    )
-                }
             }
 
             if (restaurants.isEmpty()) {
@@ -193,14 +238,59 @@ fun RestaurantListScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(restaurants, key = { it.id }) { restaurant ->
+                    items(restaurants, key = { it.restaurant.id }) { item ->
                         RestaurantRow(
-                            restaurant = restaurant,
-                            onClick = { onRestaurantClick(restaurant.id) },
-                            onToggleFavorite = { viewModel.toggleFavorite(restaurant) }
+                            item = item,
+                            onClick = { onRestaurantClick(item.restaurant.id) },
+                            onToggleFavorite = { viewModel.toggleFavorite(item.restaurant) }
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Dropdown(
+    label: String,
+    selectedLabel: String,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = selectedLabel,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option)) },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
             }
         }
     }
@@ -229,10 +319,12 @@ private fun EmptyState(isFiltered: Boolean) {
 
 @Composable
 private fun RestaurantRow(
-    restaurant: Restaurant,
+    item: RestaurantListItem,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    val restaurant = item.restaurant
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
@@ -245,12 +337,23 @@ private fun RestaurantRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 Text(restaurant.name, style = MaterialTheme.typography.titleMedium)
                 Text(
                     "${restaurant.cuisine} · ${restaurant.address}",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                item.distanceMeters?.let { meters ->
+                    Text(
+                        formatDistance(meters),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (restaurant.isVisited) {
@@ -275,3 +378,10 @@ private fun RestaurantRow(
         }
     }
 }
+
+private fun formatDistance(meters: Double): String =
+    if (meters < 1_000) {
+        "${meters.roundToInt()} m away"
+    } else {
+        String.format(Locale.getDefault(), "%.1f km away", meters / 1_000)
+    }

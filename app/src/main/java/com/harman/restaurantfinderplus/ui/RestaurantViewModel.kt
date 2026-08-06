@@ -3,15 +3,21 @@ package com.harman.restaurantfinderplus.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.harman.restaurantfinderplus.data.GeoPoint
+import com.harman.restaurantfinderplus.data.GeoUtils
 import com.harman.restaurantfinderplus.data.RefreshResult
 import com.harman.restaurantfinderplus.data.Restaurant
 import com.harman.restaurantfinderplus.data.RestaurantRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -40,6 +46,23 @@ enum class SearchRadius(val meters: Int, val label: String) {
     FIVE_KM(5_000, "5 km")
 }
 
+/** Ordering applied to the visible list. */
+enum class SortOrder(val label: String) {
+    NAME("Name"),
+    DISTANCE("Distance")
+}
+
+/**
+ * A restaurant plus its distance from the user, which is null until a location fix
+ * exists. Kept separate from the Restaurant entity because distance is relative to
+ * wherever you happen to be standing - it isn't a property of the restaurant, and
+ * storing it would mean rewriting every row each time you move.
+ */
+data class RestaurantListItem(
+    val restaurant: Restaurant,
+    val distanceMeters: Double?
+)
+
 /** What the list screen should show about the most recent network call. */
 sealed interface RefreshUiState {
     data object Idle : RefreshUiState
@@ -66,20 +89,60 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     private val radiusState = MutableStateFlow(SearchRadius.TWO_KM)
     val radius: StateFlow<SearchRadius> = radiusState.asStateFlow()
 
-    // flatMapLatest re-runs the DB query whenever the filter changes and cancels the
+    private val sortState = MutableStateFlow(SortOrder.NAME)
+    val sort: StateFlow<SortOrder> = sortState.asStateFlow()
+
+    /** Null until a location fix exists; drives whether distance sorting is meaningful. */
+    val origin: StateFlow<GeoPoint?> = repository.lastKnownLocation
+
+    private data class SearchInputs(
+        val filter: RestaurantFilterState,
+        val sort: SortOrder,
+        val origin: GeoPoint?
+    )
+
+    // flatMapLatest re-runs the DB query whenever any input changes and cancels the
     // previous query's collection, so rapid typing in the search bar doesn't pile up
-    // stale in-flight queries.
+    // stale in-flight queries. Distances are recomputed here rather than stored, so the
+    // list reorders on its own as soon as a location arrives.
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val restaurants: StateFlow<List<Restaurant>> = filterState
-        .flatMapLatest { f ->
-            repository.search(
-                query = f.query,
-                favoritesOnly = f.favoritesOnly,
-                visitedOnly = f.visitedOnly,
-                cuisine = f.cuisine
+    val restaurants: StateFlow<List<RestaurantListItem>> =
+        combine(filterState, sortState, repository.lastKnownLocation) { filter, sort, origin ->
+            SearchInputs(filter, sort, origin)
+        }
+            .flatMapLatest { inputs ->
+                repository.search(
+                    query = inputs.filter.query,
+                    favoritesOnly = inputs.filter.favoritesOnly,
+                    visitedOnly = inputs.filter.visitedOnly,
+                    cuisine = inputs.filter.cuisine
+                ).map { list -> buildItems(list, inputs.sort, inputs.origin) }
+            }
+            // A 5 km search can return a few thousand rows; measuring and sorting them
+            // belongs off the main thread.
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private fun buildItems(
+        restaurants: List<Restaurant>,
+        sort: SortOrder,
+        origin: GeoPoint?
+    ): List<RestaurantListItem> {
+        val items = restaurants.map { restaurant ->
+            RestaurantListItem(
+                restaurant = restaurant,
+                distanceMeters = origin?.let {
+                    GeoUtils.distanceMeters(it, restaurant.latitude, restaurant.longitude)
+                }
             )
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        return when (sort) {
+            // The DAO already returns rows ordered by name, so nothing to redo.
+            SortOrder.NAME -> items
+            SortOrder.DISTANCE -> items.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+        }
+    }
 
     val cuisines: StateFlow<List<String>> = repository.getAllCuisines()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -104,6 +167,26 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     fun onRadiusChange(radius: SearchRadius) {
         radiusState.value = radius
+    }
+
+    /**
+     * Sorting by distance needs somewhere to measure from, so the first switch resolves a
+     * location if one isn't cached. The sort selection is applied either way - if the fix
+     * fails the list simply stays in its current order rather than silently reverting the
+     * control the user just pressed.
+     */
+    fun onSortChange(sort: SortOrder) {
+        sortState.value = sort
+        if (sort != SortOrder.DISTANCE || repository.lastKnownLocation.value != null) return
+
+        viewModelScope.launch {
+            refreshState.value = RefreshUiState.Loading
+            refreshState.value = if (repository.refreshLocation() == null) {
+                RefreshUiState.Error("Couldn't get your location to sort by distance")
+            } else {
+                RefreshUiState.Idle
+            }
+        }
     }
 
     fun searchNearMe() {

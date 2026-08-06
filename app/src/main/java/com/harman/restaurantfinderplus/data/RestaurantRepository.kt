@@ -7,6 +7,9 @@ import com.harman.restaurantfinderplus.data.remote.OverpassApi
 import com.harman.restaurantfinderplus.data.remote.OverpassClient
 import com.harman.restaurantfinderplus.data.remote.OverpassQueries
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Outcome of a live OSM refresh, so the UI can say something specific. */
 sealed interface RefreshResult {
@@ -29,6 +32,22 @@ class RestaurantRepository(
     private val dao: RestaurantDao = database.restaurantDao()
 
     private var lastRefresh: RefreshMarker? = null
+
+    private val lastKnownLocationState = MutableStateFlow<GeoPoint?>(null)
+
+    /**
+     * The most recent device position, or null if it has never been resolved. Exposed as a
+     * flow so distance sorting re-runs on its own once a fix arrives, rather than the UI
+     * having to poll or re-request.
+     */
+    val lastKnownLocation: StateFlow<GeoPoint?> = lastKnownLocationState.asStateFlow()
+
+    /** Resolves the device position and caches it. Returns null if unavailable. */
+    suspend fun refreshLocation(): GeoPoint? {
+        val location = locationProvider.currentLocation() ?: return null
+        return GeoPoint(location.latitude, location.longitude)
+            .also { lastKnownLocationState.value = it }
+    }
 
     fun search(
         query: String = "",
@@ -62,8 +81,8 @@ class RestaurantRepository(
      * previously fetched places stay searchable when offline.
      */
     suspend fun refreshNearby(radiusMeters: Int = DEFAULT_RADIUS_METERS): RefreshResult {
-        val location = locationProvider.currentLocation() ?: return RefreshResult.NoLocation
-        return refreshAround(location.latitude, location.longitude, radiusMeters)
+        val origin = refreshLocation() ?: return RefreshResult.NoLocation
+        return refreshAround(origin.latitude, origin.longitude, radiusMeters)
     }
 
     suspend fun refreshAround(
