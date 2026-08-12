@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.harman.restaurantfinderplus.data.GeoPoint
 import com.harman.restaurantfinderplus.data.GeoUtils
+import com.harman.restaurantfinderplus.data.Place
+import com.harman.restaurantfinderplus.data.PlaceSearchResult
 import com.harman.restaurantfinderplus.data.RefreshResult
 import com.harman.restaurantfinderplus.data.Restaurant
 import com.harman.restaurantfinderplus.data.RestaurantRepository
@@ -71,6 +73,14 @@ sealed interface RefreshUiState {
     data class Error(val text: String) : RefreshUiState
 }
 
+/** State of the "search another area" dialog. */
+sealed interface PlaceSearchUiState {
+    data object Idle : PlaceSearchUiState
+    data object Loading : PlaceSearchUiState
+    data class Results(val places: List<Place>) : PlaceSearchUiState
+    data class Error(val message: String) : PlaceSearchUiState
+}
+
 /**
  * MVVM: the ViewModel exposes UI state as Flow/StateFlow and survives configuration
  * changes (e.g. screen rotation) on its own, so Compose screens stay dumb - they just
@@ -92,8 +102,11 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     private val sortState = MutableStateFlow(SortOrder.NAME)
     val sort: StateFlow<SortOrder> = sortState.asStateFlow()
 
+    private val placeSearchState = MutableStateFlow<PlaceSearchUiState>(PlaceSearchUiState.Idle)
+    val placeSearch: StateFlow<PlaceSearchUiState> = placeSearchState.asStateFlow()
+
     /** Null until a location fix exists; drives whether distance sorting is meaningful. */
-    val origin: StateFlow<GeoPoint?> = repository.lastKnownLocation
+    val origin: StateFlow<GeoPoint?> = repository.searchOrigin
 
     private data class SearchInputs(
         val filter: RestaurantFilterState,
@@ -107,7 +120,7 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     // list reorders on its own as soon as a location arrives.
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val restaurants: StateFlow<List<RestaurantListItem>> =
-        combine(filterState, sortState, repository.lastKnownLocation) { filter, sort, origin ->
+        combine(filterState, sortState, repository.searchOrigin) { filter, sort, origin ->
             SearchInputs(filter, sort, origin)
         }
             .flatMapLatest { inputs ->
@@ -177,7 +190,7 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
      */
     fun onSortChange(sort: SortOrder) {
         sortState.value = sort
-        if (sort != SortOrder.DISTANCE || repository.lastKnownLocation.value != null) return
+        if (sort != SortOrder.DISTANCE || repository.searchOrigin.value != null) return
 
         viewModelScope.launch {
             refreshState.value = RefreshUiState.Loading
@@ -195,30 +208,70 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         val selectedRadius = radiusState.value
         viewModelScope.launch {
             refreshState.value = RefreshUiState.Loading
-            refreshState.value = when (
-                val result = repository.refreshNearby(selectedRadius.meters)
-            ) {
-                is RefreshResult.Success -> RefreshUiState.Message(
-                    when {
-                        result.added == 0 && result.updated == 0 ->
-                            "No restaurants found within ${selectedRadius.label}"
-                        result.added == 0 ->
-                            "Refreshed ${result.updated} restaurants within ${selectedRadius.label}"
-                        else ->
-                            "Added ${result.added} restaurants within ${selectedRadius.label}"
-                    }
-                )
+            refreshState.value = messageFor(
+                result = repository.refreshNearby(selectedRadius.meters),
+                areaLabel = "within ${selectedRadius.label}"
+            )
+        }
+    }
 
-                RefreshResult.UsedCache ->
-                    RefreshUiState.Message("Showing recently fetched results")
+    /** Searches around a geocoded place instead of the device's own position. */
+    fun searchInPlace(place: Place) {
+        if (refreshState.value is RefreshUiState.Loading) return
 
-                RefreshResult.NoLocation ->
-                    RefreshUiState.Error("Couldn't get your location. Is location turned on?")
+        val selectedRadius = radiusState.value
+        clearPlaceSearch()
+        viewModelScope.launch {
+            refreshState.value = RefreshUiState.Loading
+            refreshState.value = messageFor(
+                result = repository.refreshInPlace(place, selectedRadius.meters),
+                areaLabel = "near ${place.name}"
+            )
+        }
+    }
 
-                is RefreshResult.Failure ->
-                    RefreshUiState.Error(result.message)
+    /**
+     * Shared by both search paths so a nearby search and a place search phrase their
+     * outcomes identically - only the area description differs.
+     */
+    private fun messageFor(result: RefreshResult, areaLabel: String): RefreshUiState =
+        when (result) {
+            is RefreshResult.Success -> RefreshUiState.Message(
+                when {
+                    result.added == 0 && result.updated == 0 ->
+                        "No restaurants found $areaLabel"
+                    result.added == 0 ->
+                        "Refreshed ${result.updated} restaurants $areaLabel"
+                    else ->
+                        "Added ${result.added} restaurants $areaLabel"
+                }
+            )
+
+            RefreshResult.UsedCache ->
+                RefreshUiState.Message("Showing recently fetched results")
+
+            RefreshResult.NoLocation ->
+                RefreshUiState.Error("Couldn't get your location. Is location turned on?")
+
+            is RefreshResult.Failure ->
+                RefreshUiState.Error(result.message)
+        }
+
+    /** Geocodes free text into candidate places for the user to choose from. */
+    fun searchPlaces(query: String) {
+        if (placeSearchState.value is PlaceSearchUiState.Loading) return
+
+        viewModelScope.launch {
+            placeSearchState.value = PlaceSearchUiState.Loading
+            placeSearchState.value = when (val result = repository.searchPlaces(query)) {
+                is PlaceSearchResult.Success -> PlaceSearchUiState.Results(result.places)
+                is PlaceSearchResult.Failure -> PlaceSearchUiState.Error(result.message)
             }
         }
+    }
+
+    fun clearPlaceSearch() {
+        placeSearchState.value = PlaceSearchUiState.Idle
     }
 
     fun onLocationPermissionDenied() {

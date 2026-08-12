@@ -12,6 +12,14 @@ data class GeoPoint(
     val longitude: Double
 )
 
+/** A geocoded location - somewhere you can search that isn't where you're standing. */
+data class Place(
+    val name: String,
+    val displayName: String,
+    val latitude: Double,
+    val longitude: Double
+)
+
 object GeoUtils {
 
     private const val EARTH_RADIUS_METERS = 6_371_000.0

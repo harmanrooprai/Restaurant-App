@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -76,8 +77,10 @@ fun RestaurantListScreen(
     val refreshState by viewModel.refresh.collectAsStateWithLifecycle()
     val radius by viewModel.radius.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val placeSearchState by viewModel.placeSearch.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var showPlaceDialog by remember { mutableStateOf(false) }
 
     // Both the location button and the distance sort need permission, and the dialog
     // result arrives asynchronously - so remember which one asked for it.
@@ -124,6 +127,17 @@ fun RestaurantListScreen(
             TopAppBar(
                 title = { Text("Restaurant Finder+") },
                 actions = {
+                    // No permission gate here on purpose: searching another area works
+                    // with location switched off entirely.
+                    IconButton(
+                        onClick = { showPlaceDialog = true },
+                        enabled = refreshState !is RefreshUiState.Loading
+                    ) {
+                        Icon(
+                            Icons.Filled.TravelExplore,
+                            contentDescription = "Search another area"
+                        )
+                    }
                     IconButton(
                         onClick = {
                             withLocationPermission(PendingLocationAction.SEARCH) {
@@ -139,6 +153,23 @@ fun RestaurantListScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
+        if (showPlaceDialog) {
+            PlaceSearchDialog(
+                state = placeSearchState,
+                onSearch = viewModel::searchPlaces,
+                onPlaceSelected = { place ->
+                    showPlaceDialog = false
+                    viewModel.searchInPlace(place)
+                },
+                onDismiss = {
+                    showPlaceDialog = false
+                    // Clear results so reopening starts fresh rather than showing the
+                    // previous query's hits.
+                    viewModel.clearPlaceSearch()
+                }
+            )
+        }
+
         Column(modifier = Modifier.padding(innerPadding)) {
             if (refreshState is RefreshUiState.Loading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())

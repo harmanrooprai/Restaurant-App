@@ -2,10 +2,13 @@ package com.harman.restaurantfinderplus.data
 
 import android.location.Location
 import androidx.room.withTransaction
+import com.harman.restaurantfinderplus.data.remote.NominatimApi
+import com.harman.restaurantfinderplus.data.remote.NominatimClient
 import com.harman.restaurantfinderplus.data.remote.OsmMapper
 import com.harman.restaurantfinderplus.data.remote.OverpassApi
 import com.harman.restaurantfinderplus.data.remote.OverpassClient
 import com.harman.restaurantfinderplus.data.remote.OverpassQueries
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +22,12 @@ sealed interface RefreshResult {
     data class Failure(val message: String) : RefreshResult
 }
 
+/** Outcome of geocoding free text into places. */
+sealed interface PlaceSearchResult {
+    data class Success(val places: List<Place>) : PlaceSearchResult
+    data class Failure(val message: String) : PlaceSearchResult
+}
+
 /**
  * Sits between the ViewModel and the data sources. The ViewModel never learns whether a
  * restaurant came from the seeded sample set or from a live Overpass call - it just
@@ -27,26 +36,61 @@ sealed interface RefreshResult {
 class RestaurantRepository(
     private val database: RestaurantDatabase,
     private val locationProvider: DeviceLocationProvider,
-    private val api: OverpassApi = OverpassClient.api
+    private val api: OverpassApi = OverpassClient.api,
+    private val nominatimApi: NominatimApi = NominatimClient.api
 ) {
     private val dao: RestaurantDao = database.restaurantDao()
 
     private var lastRefresh: RefreshMarker? = null
 
-    private val lastKnownLocationState = MutableStateFlow<GeoPoint?>(null)
+    private var lastPlaceSearchAt = 0L
+
+    private val searchOriginState = MutableStateFlow<GeoPoint?>(null)
 
     /**
-     * The most recent device position, or null if it has never been resolved. Exposed as a
-     * flow so distance sorting re-runs on its own once a fix arrives, rather than the UI
-     * having to poll or re-request.
+     * The point distances are measured from - your device when searching nearby, or the
+     * geocoded centre when searching another area. Measuring from the searched area is
+     * what makes distances useful when browsing somewhere you aren't: "800 m from central
+     * Brooklyn" is meaningful, "5,600 km away" is not.
+     *
+     * Exposed as a flow so distance sorting re-runs on its own once an origin exists,
+     * rather than the UI having to poll or re-request.
      */
-    val lastKnownLocation: StateFlow<GeoPoint?> = lastKnownLocationState.asStateFlow()
+    val searchOrigin: StateFlow<GeoPoint?> = searchOriginState.asStateFlow()
 
-    /** Resolves the device position and caches it. Returns null if unavailable. */
+    /** Resolves the device position and adopts it as the search origin. */
     suspend fun refreshLocation(): GeoPoint? {
         val location = locationProvider.currentLocation() ?: return null
         return GeoPoint(location.latitude, location.longitude)
-            .also { lastKnownLocationState.value = it }
+            .also { searchOriginState.value = it }
+    }
+
+    /**
+     * Geocodes free text into candidate places via Nominatim.
+     *
+     * Nominatim's usage policy caps clients at one request per second and enforces it, so
+     * this paces itself rather than trusting the UI to never fire two searches quickly.
+     */
+    suspend fun searchPlaces(query: String): PlaceSearchResult {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return PlaceSearchResult.Success(emptyList())
+
+        throttleNominatim()
+
+        return try {
+            val results = nominatimApi.search(query = trimmed, format = "json", limit = 5)
+            PlaceSearchResult.Success(NominatimClient.toPlaces(results))
+        } catch (e: Exception) {
+            PlaceSearchResult.Failure(e.message ?: "Could not reach the place search service")
+        }
+    }
+
+    private suspend fun throttleNominatim() {
+        val since = System.currentTimeMillis() - lastPlaceSearchAt
+        if (since < NOMINATIM_MIN_INTERVAL_MS) {
+            delay(NOMINATIM_MIN_INTERVAL_MS - since)
+        }
+        lastPlaceSearchAt = System.currentTimeMillis()
     }
 
     fun search(
@@ -85,11 +129,20 @@ class RestaurantRepository(
         return refreshAround(origin.latitude, origin.longitude, radiusMeters)
     }
 
+    /** Searches around a geocoded place rather than the device's own position. */
+    suspend fun refreshInPlace(
+        place: Place,
+        radiusMeters: Int = DEFAULT_RADIUS_METERS
+    ): RefreshResult = refreshAround(place.latitude, place.longitude, radiusMeters)
+
     suspend fun refreshAround(
         latitude: Double,
         longitude: Double,
         radiusMeters: Int = DEFAULT_RADIUS_METERS
     ): RefreshResult {
+        // Distances are shown relative to whatever was searched most recently.
+        searchOriginState.value = GeoPoint(latitude, longitude)
+
         if (isRedundant(latitude, longitude, radiusMeters)) return RefreshResult.UsedCache
 
         val response = try {
@@ -178,6 +231,10 @@ class RestaurantRepository(
 
         private const val MIN_REFRESH_INTERVAL_MS = 60_000L
         private const val MIN_MOVE_METERS = 250f
+
+        // Nominatim's policy is a hard cap of one request per second, enforced with
+        // blocks. The extra 100ms is slack for clock granularity.
+        private const val NOMINATIM_MIN_INTERVAL_MS = 1_100L
 
         // SQLite caps host parameters per statement, so IN clauses are chunked.
         private const val SQLITE_VARIABLE_LIMIT = 900
