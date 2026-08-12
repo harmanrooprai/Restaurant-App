@@ -10,6 +10,8 @@ import com.harman.restaurantfinderplus.data.remote.OverpassClient
 import com.harman.restaurantfinderplus.data.remote.OverpassQueries
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import retrofit2.HttpException
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,6 +131,65 @@ class RestaurantRepository(
         return refreshAround(origin.latitude, origin.longitude, radiusMeters)
     }
 
+    /**
+     * Finds restaurants by name over a wide radius, regardless of the last search area.
+     *
+     * [exact] trades reach for speed: an `=` match returns in seconds, the case-insensitive
+     * regex takes about a minute. The UI runs the fast one first and only offers the slow
+     * one if it finds nothing.
+     */
+    suspend fun searchByName(
+        name: String,
+        exact: Boolean,
+        radiusMeters: Int = NAME_SEARCH_RADIUS_METERS
+    ): RefreshResult {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return RefreshResult.Success(added = 0, updated = 0)
+
+        val origin = searchOriginState.value ?: refreshLocation() ?: return RefreshResult.NoLocation
+
+        val response = try {
+            api.query(
+                OverpassClient.queryBody(
+                    OverpassQueries.restaurantsByName(
+                        name = trimmed,
+                        latitude = origin.latitude,
+                        longitude = origin.longitude,
+                        radiusMeters = radiusMeters,
+                        exact = exact
+                    )
+                )
+            )
+        } catch (e: Exception) {
+            return RefreshResult.Failure(describeNetworkFailure(e))
+        }
+
+        val fetched = OsmMapper.toRestaurants(response)
+        // Deliberately no isRedundant() guard and no searchOrigin update: this is a
+        // different intent from "show me what's around here", and suppressing it because a
+        // nearby search just ran from the same spot would look like the feature is broken.
+        // Leaving the origin alone also keeps distances measured from the user, which is
+        // what makes "which branch is nearest" answerable.
+        return if (fetched.isEmpty()) {
+            RefreshResult.Success(added = 0, updated = 0)
+        } else {
+            upsert(fetched)
+        }
+    }
+
+    /**
+     * Overpass allows only two concurrent slots per IP and rejects the rest. That arrives
+     * as an ordinary HTTP error, and reporting it verbatim makes a busy server look like a
+     * broken app.
+     */
+    private fun describeNetworkFailure(e: Exception): String = when {
+        e is HttpException && (e.code() == 429 || e.code() == 504) ->
+            "OpenStreetMap is busy - try again in a moment"
+        e is SocketTimeoutException ->
+            "The search took too long. Try a narrower search."
+        else -> e.message ?: "Could not reach OpenStreetMap"
+    }
+
     /** Searches around a geocoded place rather than the device's own position. */
     suspend fun refreshInPlace(
         place: Place,
@@ -228,6 +289,10 @@ class RestaurantRepository(
 
     companion object {
         const val DEFAULT_RADIUS_METERS = 2_000
+
+        // Filtering by name keeps the result set tiny, so a radius this wide stays
+        // affordable. Measured: 4 results / 1.7 KB across 50 km.
+        const val NAME_SEARCH_RADIUS_METERS = 50_000
 
         private const val MIN_REFRESH_INTERVAL_MS = 60_000L
         private const val MIN_MOVE_METERS = 250f

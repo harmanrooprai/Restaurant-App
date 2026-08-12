@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Card
@@ -39,6 +41,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.harman.restaurantfinderplus.data.DeviceLocationProvider
+import com.harman.restaurantfinderplus.ui.NameSearchUiState
 import com.harman.restaurantfinderplus.ui.RefreshUiState
 import com.harman.restaurantfinderplus.ui.RestaurantListItem
 import com.harman.restaurantfinderplus.ui.RestaurantViewModel
@@ -78,6 +82,7 @@ fun RestaurantListScreen(
     val radius by viewModel.radius.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
     val placeSearchState by viewModel.placeSearch.collectAsStateWithLifecycle()
+    val nameSearchState by viewModel.nameSearch.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showPlaceDialog by remember { mutableStateOf(false) }
@@ -184,6 +189,13 @@ fun RestaurantListScreen(
                 placeholder = { Text("Search by name or cuisine") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 singleLine = true
+            )
+
+            NameSearchPrompt(
+                query = filter.query,
+                state = nameSearchState,
+                onSearch = { viewModel.searchByName(filter.query) },
+                onSearchBroad = { viewModel.searchByName(filter.query, broad = true) }
             )
 
             Text(
@@ -322,6 +334,71 @@ private fun <T> Dropdown(
                         expanded = false
                     }
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Bridges the instant local filter and a live OpenStreetMap lookup. The local list only
+ * contains areas already fetched, so without this a restaurant you've heard of but never
+ * searched for simply appears not to exist.
+ */
+@Composable
+private fun NameSearchPrompt(
+    query: String,
+    state: NameSearchUiState,
+    onSearch: () -> Unit,
+    onSearchBroad: () -> Unit
+) {
+    if (query.isBlank()) return
+
+    when (state) {
+        NameSearchUiState.Idle -> {
+            TextButton(
+                onClick = onSearch,
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Public,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "  Search OpenStreetMap for \"$query\"",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+
+        is NameSearchUiState.Searching -> {
+            // A minute of silent spinner reads as a hang, so say what's happening.
+            Text(
+                text = if (state.broad) {
+                    "Searching a wide area — this can take a minute…"
+                } else {
+                    "Searching OpenStreetMap…"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)
+            )
+        }
+
+        is NameSearchUiState.NoExactMatch -> {
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
+                Text(
+                    text = "No exact match for \"${state.query}\".",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                TextButton(
+                    onClick = onSearchBroad,
+                    contentPadding = PaddingValues(vertical = 4.dp, horizontal = 0.dp)
+                ) {
+                    Text(
+                        text = "Try a broader search (up to a minute)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
     }

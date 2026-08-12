@@ -73,6 +73,14 @@ sealed interface RefreshUiState {
     data class Error(val text: String) : RefreshUiState
 }
 
+/** Progress of a by-name lookup against OpenStreetMap. */
+sealed interface NameSearchUiState {
+    data object Idle : NameSearchUiState
+    data class Searching(val broad: Boolean) : NameSearchUiState
+    /** The fast exact match found nothing, so the slow broad search is worth offering. */
+    data class NoExactMatch(val query: String) : NameSearchUiState
+}
+
 /** State of the "search another area" dialog. */
 sealed interface PlaceSearchUiState {
     data object Idle : PlaceSearchUiState
@@ -104,6 +112,9 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     private val placeSearchState = MutableStateFlow<PlaceSearchUiState>(PlaceSearchUiState.Idle)
     val placeSearch: StateFlow<PlaceSearchUiState> = placeSearchState.asStateFlow()
+
+    private val nameSearchState = MutableStateFlow<NameSearchUiState>(NameSearchUiState.Idle)
+    val nameSearch: StateFlow<NameSearchUiState> = nameSearchState.asStateFlow()
 
     /** Null until a location fix exists; drives whether distance sorting is meaningful. */
     val origin: StateFlow<GeoPoint?> = repository.searchOrigin
@@ -162,6 +173,11 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     fun onQueryChange(query: String) {
         filterState.update { it.copy(query = query) }
+        // Drop any "no exact match" offer from a previous term, which would otherwise
+        // invite a slow search for text the user has already moved on from.
+        if (nameSearchState.value is NameSearchUiState.NoExactMatch) {
+            nameSearchState.value = NameSearchUiState.Idle
+        }
     }
 
     fun onFavoritesOnlyChange(favoritesOnly: Boolean) {
@@ -256,6 +272,46 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
             is RefreshResult.Failure ->
                 RefreshUiState.Error(result.message)
         }
+
+    /**
+     * Looks up the typed name on OpenStreetMap over a wide radius, so a restaurant can be
+     * found even when it falls well outside the last search area.
+     *
+     * [broad] runs the forgiving-but-slow regex match. The fast exact match runs first and
+     * only escalates on the user's say-so, because the broad one takes about a minute.
+     */
+    fun searchByName(query: String, broad: Boolean = false) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        if (nameSearchState.value is NameSearchUiState.Searching) return
+
+        viewModelScope.launch {
+            nameSearchState.value = NameSearchUiState.Searching(broad = broad)
+            refreshState.value = RefreshUiState.Loading
+
+            val result = repository.searchByName(name = trimmed, exact = !broad)
+            val foundNothing = result is RefreshResult.Success &&
+                result.added == 0 && result.updated == 0
+
+            // Offer the slower search rather than reporting failure, but only after the
+            // fast attempt - there is nothing left to escalate to once broad has run.
+            nameSearchState.value = if (foundNothing && !broad) {
+                NameSearchUiState.NoExactMatch(trimmed)
+            } else {
+                NameSearchUiState.Idle
+            }
+
+            refreshState.value = if (foundNothing && !broad) {
+                RefreshUiState.Idle
+            } else {
+                messageFor(result, areaLabel = "named \"$trimmed\" within 50 km")
+            }
+        }
+    }
+
+    fun dismissNameSearch() {
+        nameSearchState.value = NameSearchUiState.Idle
+    }
 
     /** Geocodes free text into candidate places for the user to choose from. */
     fun searchPlaces(query: String) {

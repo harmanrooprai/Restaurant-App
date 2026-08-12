@@ -34,8 +34,10 @@ object OsmHttp {
                 level = HttpLoggingInterceptor.Level.BASIC
             })
             .connectTimeout(15, TimeUnit.SECONDS)
-            // Overpass queues requests under load and can legitimately take a while.
-            .readTimeout(60, TimeUnit.SECONDS)
+            // Generous because Overpass queues under load, but mainly because a broad
+            // name search measured just over 60s against the live API - the previous 60s
+            // ceiling would have failed it by a whisker.
+            .readTimeout(120, TimeUnit.SECONDS)
             .build()
     }
 }
