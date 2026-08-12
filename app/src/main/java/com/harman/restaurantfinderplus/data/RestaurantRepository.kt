@@ -11,6 +11,7 @@ import com.harman.restaurantfinderplus.data.remote.OverpassQueries
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import retrofit2.HttpException
+import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,7 +84,7 @@ class RestaurantRepository(
             val results = nominatimApi.search(query = trimmed, format = "json", limit = 5)
             PlaceSearchResult.Success(NominatimClient.toPlaces(results))
         } catch (e: Exception) {
-            PlaceSearchResult.Failure(e.message ?: "Could not reach the place search service")
+            PlaceSearchResult.Failure(describeNetworkFailure(e))
         }
     }
 
@@ -178,15 +179,33 @@ class RestaurantRepository(
     }
 
     /**
-     * Overpass allows only two concurrent slots per IP and rejects the rest. That arrives
-     * as an ordinary HTTP error, and reporting it verbatim makes a busy server look like a
-     * broken app.
+     * Turns a network failure into something the user can act on.
+     *
+     * 429 and 504 must not share a message even though both mean "it didn't work". A 429
+     * is Overpass's per-IP slot limit, where waiting genuinely fixes it. A 504 means the
+     * query itself was too expensive for the server to finish - retrying runs the same
+     * costly query again, fails identically, and consumes another slot, which then causes
+     * the 429s. Telling someone to "try again in a moment" after a 504 actively makes
+     * things worse.
      */
-    private fun describeNetworkFailure(e: Exception): String = when {
-        e is HttpException && (e.code() == 429 || e.code() == 504) ->
-            "OpenStreetMap is busy - try again in a moment"
+    internal fun describeNetworkFailure(e: Throwable): String = when {
+        e is HttpException && e.code() == 429 ->
+            "OpenStreetMap only allows a couple of searches at a time from one network. " +
+                "Wait about a minute, then try again."
+
+        e is HttpException && e.code() == 504 ->
+            "That search was too heavy for OpenStreetMap to finish. Try a narrower range, " +
+                "or search for the exact name rather than a broad match."
+
+        e is HttpException ->
+            "OpenStreetMap returned an error (HTTP ${e.code()})."
+
         e is SocketTimeoutException ->
-            "The search took too long. Try a narrower search."
+            "The search took too long to come back. Try a narrower range."
+
+        e is IOException ->
+            "Couldn't reach OpenStreetMap. Check your connection."
+
         else -> e.message ?: "Could not reach OpenStreetMap"
     }
 
@@ -213,9 +232,7 @@ class RestaurantRepository(
                 )
             )
         } catch (e: Exception) {
-            // Overpass returns HTML error pages and 429/504s under load, which surface as
-            // parse or IO failures rather than anything structured worth branching on.
-            return RefreshResult.Failure(e.message ?: "Could not reach OpenStreetMap")
+            return RefreshResult.Failure(describeNetworkFailure(e))
         }
 
         val fetched = OsmMapper.toRestaurants(response)
