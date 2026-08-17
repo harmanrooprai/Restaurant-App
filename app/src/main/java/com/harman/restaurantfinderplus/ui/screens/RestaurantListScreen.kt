@@ -2,6 +2,8 @@ package com.harman.restaurantfinderplus.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MyLocation
@@ -55,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.harman.restaurantfinderplus.data.DeviceLocationProvider
+import com.harman.restaurantfinderplus.data.Restaurant
 import com.harman.restaurantfinderplus.ui.NameSearchUiState
 import com.harman.restaurantfinderplus.ui.RefreshUiState
 import com.harman.restaurantfinderplus.ui.RestaurantListItem
@@ -67,7 +72,9 @@ import kotlin.math.roundToInt
 /** What to do once the location permission dialog comes back granted. */
 private enum class PendingLocationAction { SEARCH, SORT_BY_DISTANCE }
 
-private const val ALL_CUISINES = ""
+private const val ALL_CUISINES_LABEL = "All cuisines"
+private const val ALL_TYPES_LABEL = "All types"
+private const val ALL_COLLECTIONS_LABEL = "All restaurants"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,9 +90,12 @@ fun RestaurantListScreen(
     val sort by viewModel.sort.collectAsStateWithLifecycle()
     val placeSearchState by viewModel.placeSearch.collectAsStateWithLifecycle()
     val nameSearchState by viewModel.nameSearch.collectAsStateWithLifecycle()
+    val venueTypes by viewModel.venueTypes.collectAsStateWithLifecycle()
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showPlaceDialog by remember { mutableStateOf(false) }
+    var filtersExpanded by remember { mutableStateOf(false) }
 
     // Both the location button and the distance sort need permission, and the dialog
     // result arrives asynchronously - so remember which one asked for it.
@@ -198,78 +208,126 @@ fun RestaurantListScreen(
                 onSearchBroad = { viewModel.searchByName(filter.query, broad = true) }
             )
 
-            Text(
-                text = "Search range",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)
+            // Collapsed by default: six controls stacked inline pushed the actual
+            // restaurant list off a phone screen entirely.
+            FiltersHeader(
+                expanded = filtersExpanded,
+                activeCount = filter.activeCount,
+                onToggle = { filtersExpanded = !filtersExpanded }
             )
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                SearchRadius.entries.forEachIndexed { index, option ->
-                    SegmentedButton(
-                        selected = radius == option,
-                        onClick = { viewModel.onRadiusChange(option) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = SearchRadius.entries.size
-                        ),
-                        label = { Text(option.label) }
-                    )
-                }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Dropdown(
-                    label = "Cuisine",
-                    selectedLabel = filter.cuisine.ifEmpty { "All cuisines" },
-                    options = listOf(ALL_CUISINES) + cuisines,
-                    optionLabel = { it.ifEmpty { "All cuisines" } },
-                    onSelect = viewModel::onCuisineChange,
-                    modifier = Modifier.weight(1f)
-                )
-                Dropdown(
-                    label = "Sort by",
-                    selectedLabel = sort.label,
-                    options = SortOrder.entries,
-                    optionLabel = { it.label },
-                    onSelect = { selected ->
-                        if (selected == SortOrder.DISTANCE) {
-                            withLocationPermission(PendingLocationAction.SORT_BY_DISTANCE) {
-                                viewModel.onSortChange(selected)
-                            }
-                        } else {
-                            viewModel.onSortChange(selected)
+            AnimatedVisibility(visible = filtersExpanded) {
+                Column {
+                    Text(
+                        text = "Search range",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        SearchRadius.entries.forEachIndexed { index, option ->
+                            SegmentedButton(
+                                selected = radius == option,
+                                onClick = { viewModel.onRadiusChange(option) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = SearchRadius.entries.size
+                                ),
+                                label = { Text(option.label) }
+                            )
                         }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                    }
 
-            LazyRow(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = filter.favoritesOnly,
-                        onClick = { viewModel.onFavoritesOnlyChange(!filter.favoritesOnly) },
-                        label = { Text("Favorites") }
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = filter.visitedOnly,
-                        onClick = { viewModel.onVisitedOnlyChange(!filter.visitedOnly) },
-                        label = { Text("Visited") }
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Dropdown(
+                            label = "Cuisine",
+                            selectedLabel = filter.cuisine.ifEmpty { ALL_CUISINES_LABEL },
+                            options = listOf("") + cuisines,
+                            optionLabel = { it.ifEmpty { ALL_CUISINES_LABEL } },
+                            onSelect = viewModel::onCuisineChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Dropdown(
+                            label = "Type",
+                            selectedLabel = filter.venueType
+                                .ifEmpty { ALL_TYPES_LABEL }
+                                .let { if (it == ALL_TYPES_LABEL) it else Restaurant.venueTypeLabel(it) },
+                            options = listOf("") + venueTypes,
+                            optionLabel = {
+                                if (it.isEmpty()) ALL_TYPES_LABEL else Restaurant.venueTypeLabel(it)
+                            },
+                            onSelect = viewModel::onVenueTypeChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Dropdown(
+                            label = "Collection",
+                            selectedLabel = collections
+                                .firstOrNull { it.id == filter.collectionId }
+                                ?.name
+                                ?: ALL_COLLECTIONS_LABEL,
+                            options = listOf(0L) + collections.map { it.id },
+                            optionLabel = { id ->
+                                collections.firstOrNull { it.id == id }?.name
+                                    ?: ALL_COLLECTIONS_LABEL
+                            },
+                            onSelect = viewModel::onCollectionFilterChange,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Dropdown(
+                            label = "Sort by",
+                            selectedLabel = sort.label,
+                            options = SortOrder.entries,
+                            optionLabel = { it.label },
+                            onSelect = { selected ->
+                                if (selected == SortOrder.DISTANCE) {
+                                    withLocationPermission(PendingLocationAction.SORT_BY_DISTANCE) {
+                                        viewModel.onSortChange(selected)
+                                    }
+                                } else {
+                                    viewModel.onSortChange(selected)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    LazyRow(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = filter.favoritesOnly,
+                                onClick = {
+                                    viewModel.onFavoritesOnlyChange(!filter.favoritesOnly)
+                                },
+                                label = { Text("Favorites") }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = filter.visitedOnly,
+                                onClick = { viewModel.onVisitedOnlyChange(!filter.visitedOnly) },
+                                label = { Text("Visited") }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -336,6 +394,41 @@ private fun <T> Dropdown(
                 )
             }
         }
+    }
+}
+
+/** Collapsed filter bar. The active count keeps hidden filters from being invisible. */
+@Composable
+private fun FiltersHeader(
+    expanded: Boolean,
+    activeCount: Int,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (activeCount > 0) "Filters · $activeCount active" else "Filters",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (activeCount > 0) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+        )
+        Icon(
+            imageVector = if (expanded) {
+                Icons.Filled.ExpandLess
+            } else {
+                Icons.Filled.ExpandMore
+            },
+            contentDescription = if (expanded) "Hide filters" else "Show filters"
+        )
     }
 }
 

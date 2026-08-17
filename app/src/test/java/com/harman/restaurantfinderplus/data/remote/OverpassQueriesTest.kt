@@ -110,6 +110,44 @@ class OverpassQueriesTest {
         assertTrue(query.contains("out center tags;"))
     }
 
+    // --- venue types ---------------------------------------------------------------
+
+    @Test
+    fun `nearby query covers every venue type for nodes and ways`() {
+        val query = OverpassQueries.nearbyRestaurants(40.7, -74.0, 2_000)
+
+        // Fast food is a separate amenity in OSM; querying only restaurants hid more
+        // places than it showed.
+        OverpassQueries.VENUE_AMENITIES.forEach { amenity ->
+            assertTrue("missing node clause for $amenity", query.contains("""node["amenity"="$amenity"]"""))
+            assertTrue("missing way clause for $amenity", query.contains("""way["amenity"="$amenity"]"""))
+        }
+    }
+
+    @Test
+    fun `venue types include fast food and cafes`() {
+        assertTrue("fast_food" in OverpassQueries.VENUE_AMENITIES)
+        assertTrue("cafe" in OverpassQueries.VENUE_AMENITIES)
+        assertTrue("restaurant" in OverpassQueries.VENUE_AMENITIES)
+    }
+
+    @Test
+    fun `amenity filtering uses exact matches rather than a regex`() {
+        // A regex tag filter turned the name search from 8s into 60s; there is no reason
+        // to risk the same on the far more frequent nearby search.
+        val query = OverpassQueries.nearbyRestaurants(40.7, -74.0, 2_000)
+        assertFalse(query.contains("""["amenity"~"""))
+    }
+
+    @Test
+    fun `name search also spans every venue type`() {
+        val query = OverpassQueries.restaurantsByName(
+            "Chipotle", 40.7, -74.0, 50_000, exact = true
+        )
+        // Chipotle is tagged fast_food, so a restaurant-only name search would miss it.
+        assertTrue(query.contains("""node["amenity"="fast_food"]"""))
+    }
+
     @Test
     fun `name searches get a server timeout above the measured sixty second cost`() {
         val query = OverpassQueries.restaurantsByName(

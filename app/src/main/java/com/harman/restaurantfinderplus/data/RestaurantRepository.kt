@@ -137,12 +137,42 @@ class RestaurantRepository(
         query: String = "",
         favoritesOnly: Boolean = false,
         visitedOnly: Boolean = false,
-        cuisine: String = ""
-    ): Flow<List<Restaurant>> = dao.search(query, favoritesOnly, visitedOnly, cuisine)
+        cuisine: String = "",
+        venueType: String = "",
+        collectionId: Long = 0
+    ): Flow<List<Restaurant>> =
+        dao.search(query, favoritesOnly, visitedOnly, cuisine, venueType, collectionId)
 
     fun getById(id: Long): Flow<Restaurant?> = dao.getById(id)
 
     fun getAllCuisines(): Flow<List<String>> = dao.getAllCuisines()
+
+    fun getAllVenueTypes(): Flow<List<String>> = dao.getAllVenueTypes()
+
+    fun getAllCollections(): Flow<List<Collection>> = dao.getAllCollections()
+
+    fun getCollectionsFor(restaurantId: Long): Flow<List<Collection>> =
+        dao.getCollectionsFor(restaurantId)
+
+    /**
+     * Creates a collection, or returns the existing one with that name. Names are unique,
+     * so typing an existing name adds to it rather than failing or silently duplicating.
+     */
+    suspend fun createCollection(name: String): Collection? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+
+        dao.insertCollection(Collection(name = trimmed))
+        return dao.findCollectionByName(trimmed)
+    }
+
+    suspend fun setInCollection(restaurantId: Long, collectionId: Long, member: Boolean) {
+        if (member) {
+            dao.addToCollection(RestaurantCollectionCrossRef(restaurantId, collectionId))
+        } else {
+            dao.removeFromCollection(restaurantId, collectionId)
+        }
+    }
 
     suspend fun setFavorite(restaurant: Restaurant, isFavorite: Boolean) {
         dao.update(restaurant.copy(isFavorite = isFavorite))

@@ -18,7 +18,24 @@ interface OverpassApi {
 object OverpassQueries {
 
     /**
-     * `node` covers restaurants mapped as a single point, `way` covers those mapped as a
+     * Every amenity value the app treats as somewhere to eat or drink.
+     *
+     * OSM splits these across separate tags rather than sub-typing one: fast food is
+     * `amenity=fast_food`, not a restaurant with an attribute. Querying only `restaurant`
+     * hid 906 of the 1,770 food places within 2 km of lower Manhattan.
+     */
+    val VENUE_AMENITIES = listOf(
+        "restaurant",
+        "fast_food",
+        "cafe",
+        "bar",
+        "pub",
+        "food_court",
+        "ice_cream"
+    )
+
+    /**
+     * `node` covers venues mapped as a single point, `way` covers those mapped as a
      * building outline. `out center tags` gives ways a synthesized centre point so both
      * kinds come back with usable coordinates.
      */
@@ -27,15 +44,36 @@ object OverpassQueries {
         longitude: Double,
         radiusMeters: Int,
         timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS
-    ): String =
-        """
+    ): String {
+        val clauses = venueClauses(
+            filter = "",
+            around = "(around:$radiusMeters,$latitude,$longitude)"
+        )
+
+        return """
         [out:json][timeout:$timeoutSeconds];
         (
-          node["amenity"="restaurant"](around:$radiusMeters,$latitude,$longitude);
-          way["amenity"="restaurant"](around:$radiusMeters,$latitude,$longitude);
+        $clauses
         );
         out center tags;
         """.trimIndent()
+    }
+
+    /**
+     * One exact-match clause per amenity type, for both nodes and ways.
+     *
+     * Deliberately a union of `=` matches rather than the shorter
+     * `["amenity"~"^(restaurant|fast_food|...)$"]`. Exact matches are index-backed, and the
+     * broad name search already showed what a regex tag filter costs - the same query went
+     * from 8 seconds to 60. There is no reason to gamble on it here.
+     */
+    private fun venueClauses(filter: String, around: String): String =
+        VENUE_AMENITIES.joinToString("\n") { amenity ->
+            """
+            |  node["amenity"="$amenity"]$filter$around;
+            |  way["amenity"="$amenity"]$filter$around;
+            """.trimMargin()
+        }
 
     /**
      * Finds restaurants by name over a wide radius. Filtering by name keeps the result set
@@ -61,11 +99,15 @@ object OverpassQueries {
             """["name"~"${escapeRegexLiteral(name)}",i]"""
         }
 
+        val clauses = venueClauses(
+            filter = filter,
+            around = "(around:$radiusMeters,$latitude,$longitude)"
+        )
+
         return """
         [out:json][timeout:$timeoutSeconds];
         (
-          node["amenity"="restaurant"]$filter(around:$radiusMeters,$latitude,$longitude);
-          way["amenity"="restaurant"]$filter(around:$radiusMeters,$latitude,$longitude);
+        $clauses
         );
         out center tags;
         """.trimIndent()

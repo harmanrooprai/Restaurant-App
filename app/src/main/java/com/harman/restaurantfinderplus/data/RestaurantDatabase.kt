@@ -19,11 +19,46 @@ internal val MIGRATION_3_4_SQL = listOf(
 )
 
 /**
+ * Statements for v4 -> v5: the venue type column and the collections tables.
+ *
+ * Purely additive to existing rows. 'restaurant' is the right default because every row
+ * already stored was fetched by a query that asked only for restaurants.
+ *
+ * The table and index definitions must match what Room generates for the entities, or it
+ * rejects the database at open time - hence the explicit NOT NULL and DEFAULT clauses.
+ */
+internal val MIGRATION_4_5_SQL = listOf(
+    "ALTER TABLE restaurants ADD COLUMN venueType TEXT NOT NULL DEFAULT 'restaurant'",
+    """
+    CREATE TABLE IF NOT EXISTS collections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        name TEXT NOT NULL
+    )
+    """.trimIndent(),
+    "CREATE UNIQUE INDEX IF NOT EXISTS index_collections_name ON collections(name)",
+    """
+    CREATE TABLE IF NOT EXISTS restaurant_collection (
+        restaurantId INTEGER NOT NULL,
+        collectionId INTEGER NOT NULL,
+        PRIMARY KEY(restaurantId, collectionId),
+        FOREIGN KEY(restaurantId) REFERENCES restaurants(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+        FOREIGN KEY(collectionId) REFERENCES collections(id) ON UPDATE NO ACTION ON DELETE CASCADE
+    )
+    """.trimIndent(),
+    "CREATE INDEX IF NOT EXISTS index_restaurant_collection_collectionId " +
+        "ON restaurant_collection(collectionId)"
+)
+
+/**
  * Room over raw SQLite: it generates the DAO implementation at compile time (via KSP),
  * gives compile-time checked SQL, and returns Flow so the UI updates automatically when
  * the underlying rows change - no manual cursor handling or listener wiring.
  */
-@Database(entities = [Restaurant::class], version = 4, exportSchema = false)
+@Database(
+    entities = [Restaurant::class, Collection::class, RestaurantCollectionCrossRef::class],
+    version = 5,
+    exportSchema = false
+)
 abstract class RestaurantDatabase : RoomDatabase() {
 
     abstract fun restaurantDao(): RestaurantDao
@@ -74,6 +109,12 @@ abstract class RestaurantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5_SQL.forEach(db::execSQL)
+            }
+        }
+
         fun getInstance(context: Context): RestaurantDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -81,7 +122,7 @@ abstract class RestaurantDatabase : RoomDatabase() {
                     RestaurantDatabase::class.java,
                     "restaurant_finder.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

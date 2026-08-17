@@ -43,6 +43,10 @@ object OsmMapper {
             address = parseAddress(tags),
             latitude = latitude,
             longitude = longitude,
+            // Falls back to restaurant, which is what the query asked for if the tag is
+            // somehow absent from the response.
+            venueType = tags["amenity"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: Restaurant.VENUE_RESTAURANT,
             sourceType = Restaurant.SOURCE_OSM
         )
     }

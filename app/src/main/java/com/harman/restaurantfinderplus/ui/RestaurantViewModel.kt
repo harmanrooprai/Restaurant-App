@@ -3,6 +3,7 @@ package com.harman.restaurantfinderplus.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.harman.restaurantfinderplus.data.Collection
 import com.harman.restaurantfinderplus.data.GeoPoint
 import com.harman.restaurantfinderplus.data.GeoUtils
 import com.harman.restaurantfinderplus.data.Place
@@ -28,11 +29,23 @@ data class RestaurantFilterState(
     val query: String = "",
     val favoritesOnly: Boolean = false,
     val visitedOnly: Boolean = false,
-    val cuisine: String = ""
+    val cuisine: String = "",
+    val venueType: String = "",
+    val collectionId: Long = 0
 ) {
     /** Lets the empty state distinguish "nothing matched" from "nothing saved yet". */
     val isActive: Boolean
-        get() = query.isNotEmpty() || favoritesOnly || visitedOnly || cuisine.isNotEmpty()
+        get() = query.isNotEmpty() || activeCount > 0
+
+    /** Shown on the collapsed filter header so hidden filters aren't invisible. */
+    val activeCount: Int
+        get() = listOf(
+            favoritesOnly,
+            visitedOnly,
+            cuisine.isNotEmpty(),
+            venueType.isNotEmpty(),
+            collectionId != 0L
+        ).count { it }
 }
 
 /**
@@ -147,7 +160,9 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
                     query = inputs.filter.query,
                     favoritesOnly = inputs.filter.favoritesOnly,
                     visitedOnly = inputs.filter.visitedOnly,
-                    cuisine = inputs.filter.cuisine
+                    cuisine = inputs.filter.cuisine,
+                    venueType = inputs.filter.venueType,
+                    collectionId = inputs.filter.collectionId
                 ).map { list -> buildItems(list, inputs.sort, inputs.origin) }
             }
             // A 5 km search can return a few thousand rows; measuring and sorting them
@@ -179,6 +194,12 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     val cuisines: StateFlow<List<String>> = repository.getAllCuisines()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val venueTypes: StateFlow<List<String>> = repository.getAllVenueTypes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val collections: StateFlow<List<Collection>> = repository.getAllCollections()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     fun onQueryChange(query: String) {
         filterState.update { it.copy(query = query) }
         // Drop any "no exact match" offer from a previous term, which would otherwise
@@ -198,6 +219,31 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     fun onCuisineChange(cuisine: String) {
         filterState.update { it.copy(cuisine = cuisine) }
+    }
+
+    fun onVenueTypeChange(venueType: String) {
+        filterState.update { it.copy(venueType = venueType) }
+    }
+
+    fun onCollectionFilterChange(collectionId: Long) {
+        filterState.update { it.copy(collectionId = collectionId) }
+    }
+
+    fun collectionsFor(restaurantId: Long): Flow<List<Collection>> =
+        repository.getCollectionsFor(restaurantId)
+
+    fun setInCollection(restaurantId: Long, collectionId: Long, member: Boolean) {
+        viewModelScope.launch {
+            repository.setInCollection(restaurantId, collectionId, member)
+        }
+    }
+
+    /** Creates a collection and immediately puts the restaurant in it. */
+    fun createCollectionWith(restaurantId: Long, name: String) {
+        viewModelScope.launch {
+            val collection = repository.createCollection(name) ?: return@launch
+            repository.setInCollection(restaurantId, collection.id, member = true)
+        }
     }
 
     fun hasLocationPermission(): Boolean = repository.hasLocationPermission()

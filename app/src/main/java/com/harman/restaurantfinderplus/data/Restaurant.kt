@@ -29,11 +29,20 @@ data class Restaurant(
     // Set once a reverse-geocode lookup has come back empty, so a spot with genuinely no
     // nearby addressable feature isn't looked up again every time it's opened.
     val addressLookupFailed: Boolean = false,
+    // The OSM `amenity` value: restaurant, fast_food, cafe, bar, pub, food_court,
+    // ice_cream. Kept raw so the filter matches what OSM actually stores.
+    val venueType: String = VENUE_RESTAURANT,
     // Where the row came from. Every restaurant is fetched from OpenStreetMap now that
     // the seeded development data has been removed.
     val sourceType: String = SOURCE_OSM
 ) {
     companion object {
         const val SOURCE_OSM = "osm"
+        const val VENUE_RESTAURANT = "restaurant"
+
+        /** Turns an OSM amenity value into something presentable: fast_food -> Fast food. */
+        fun venueTypeLabel(venueType: String): String =
+            venueType.replace('_', ' ')
+                .replaceFirstChar { it.uppercase() }
     }
 }

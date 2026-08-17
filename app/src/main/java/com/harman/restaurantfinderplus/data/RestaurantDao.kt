@@ -10,8 +10,9 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface RestaurantDao {
 
-    // Empty-string / false params mean "don't filter on this field" - lets one query
-    // serve the search bar, favorite/visited chips, and cuisine filter together.
+    // Empty-string / zero / false params mean "don't filter on this field" - lets one
+    // query serve the search bar, the favorite/visited chips, and the cuisine, type and
+    // collection filters together, in any combination.
     @Query(
         """
         SELECT * FROM restaurants
@@ -19,6 +20,14 @@ interface RestaurantDao {
         AND (:favoritesOnly = 0 OR isFavorite = 1)
         AND (:visitedOnly = 0 OR isVisited = 1)
         AND (:cuisine = '' OR cuisine = :cuisine)
+        AND (:venueType = '' OR venueType = :venueType)
+        AND (
+            :collectionId = 0
+            OR EXISTS (
+                SELECT 1 FROM restaurant_collection rc
+                WHERE rc.restaurantId = restaurants.id AND rc.collectionId = :collectionId
+            )
+        )
         ORDER BY name ASC
         """
     )
@@ -26,7 +35,9 @@ interface RestaurantDao {
         query: String = "",
         favoritesOnly: Boolean = false,
         visitedOnly: Boolean = false,
-        cuisine: String = ""
+        cuisine: String = "",
+        venueType: String = "",
+        collectionId: Long = 0
     ): Flow<List<Restaurant>>
 
     @Query("SELECT * FROM restaurants WHERE id = :id")
@@ -34,6 +45,40 @@ interface RestaurantDao {
 
     @Query("SELECT DISTINCT cuisine FROM restaurants ORDER BY cuisine ASC")
     fun getAllCuisines(): Flow<List<String>>
+
+    @Query("SELECT DISTINCT venueType FROM restaurants ORDER BY venueType ASC")
+    fun getAllVenueTypes(): Flow<List<String>>
+
+    // --- collections ---------------------------------------------------------------
+
+    @Query("SELECT * FROM collections ORDER BY name ASC")
+    fun getAllCollections(): Flow<List<Collection>>
+
+    @Query(
+        """
+        SELECT c.* FROM collections c
+        INNER JOIN restaurant_collection rc ON rc.collectionId = c.id
+        WHERE rc.restaurantId = :restaurantId
+        ORDER BY c.name ASC
+        """
+    )
+    fun getCollectionsFor(restaurantId: Long): Flow<List<Collection>>
+
+    /** IGNORE so re-creating an existing name is a no-op rather than a crash. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCollection(collection: Collection): Long
+
+    @Query("SELECT * FROM collections WHERE name = :name LIMIT 1")
+    suspend fun findCollectionByName(name: String): Collection?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addToCollection(crossRef: RestaurantCollectionCrossRef)
+
+    @Query(
+        "DELETE FROM restaurant_collection " +
+            "WHERE restaurantId = :restaurantId AND collectionId = :collectionId"
+    )
+    suspend fun removeFromCollection(restaurantId: Long, collectionId: Long)
 
     /**
      * IGNORE rather than REPLACE: callers only pass rows they've already determined are
