@@ -81,12 +81,13 @@ object OsmMapper {
             .filter { it.isNotEmpty() }
             .joinToString(" ")
 
+        // Empty rather than a "not listed" label: storing display copy in the database
+        // would mean detecting a missing address by string-matching UI text, and there is
+        // a real difference between "we have no address" and "the address is that phrase".
         return listOf(streetLine, city)
             .filter { it.isNotEmpty() }
             .joinToString(", ")
-            .ifEmpty { NO_ADDRESS }
     }
 
     private const val UNKNOWN_CUISINE = "Unknown"
-    private const val NO_ADDRESS = "Address not listed"
 }

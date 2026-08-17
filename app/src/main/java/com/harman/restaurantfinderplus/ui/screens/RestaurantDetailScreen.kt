@@ -40,9 +40,16 @@ fun RestaurantDetailScreen(
     val restaurantFlow = remember(restaurantId) { viewModel.restaurantById(restaurantId) }
     val restaurant by restaurantFlow.collectAsStateWithLifecycle(initialValue = null)
 
+    val resolvingAddressFor by viewModel.resolvingAddress.collectAsStateWithLifecycle()
+
     var noteText by remember { mutableStateOf("") }
     LaunchedEffect(restaurant?.id) {
         noteText = restaurant?.personalNote.orEmpty()
+    }
+
+    // Most OSM restaurants carry no address tags, so fill the gap on open.
+    LaunchedEffect(restaurant?.id) {
+        restaurant?.let(viewModel::resolveAddressIfMissing)
     }
 
     Scaffold(
@@ -72,7 +79,16 @@ fun RestaurantDetailScreen(
                 .padding(16.dp)
         ) {
             Text(current.cuisine, style = MaterialTheme.typography.titleMedium)
-            Text(current.address, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = current.address.ifBlank {
+                    if (resolvingAddressFor == current.id) {
+                        "Looking up address…"
+                    } else {
+                        "Address not listed"
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 

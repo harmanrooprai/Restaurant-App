@@ -1,6 +1,7 @@
 package com.harman.restaurantfinderplus.data.remote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,68 @@ class NominatimMappingTest {
     @Test
     fun `empty response yields no places`() {
         assertTrue(NominatimClient.toPlaces(emptyList()).isEmpty())
+    }
+
+    // --- reverse geocoding ---------------------------------------------------------
+
+    private fun reverse(
+        houseNumber: String? = "270",
+        road: String? = "Broadway",
+        city: String? = "New York",
+        town: String? = null,
+        village: String? = null,
+        suburb: String? = null
+    ) = NominatimReverseDto(
+        address = NominatimAddressDto(
+            houseNumber = houseNumber,
+            road = road,
+            city = city,
+            town = town,
+            village = village,
+            suburb = suburb
+        )
+    )
+
+    @Test
+    fun `builds a street address from the structured fields`() {
+        assertEquals("270 Broadway, New York", NominatimClient.toAddress(reverse()))
+    }
+
+    @Test
+    fun `omits a missing house number rather than leaving a gap`() {
+        assertEquals("Broadway, New York", NominatimClient.toAddress(reverse(houseNumber = null)))
+    }
+
+    @Test
+    fun `returns null without a road`() {
+        // "New York" alone reads like an address without being one.
+        assertNull(NominatimClient.toAddress(reverse(road = null)))
+        assertNull(NominatimClient.toAddress(reverse(road = "  ")))
+    }
+
+    @Test
+    fun `returns null when the response carries no address block at all`() {
+        assertNull(NominatimClient.toAddress(NominatimReverseDto(address = null)))
+    }
+
+    @Test
+    fun `falls back through town village and suburb for the locality`() {
+        assertEquals(
+            "270 Broadway, Ashford",
+            NominatimClient.toAddress(reverse(city = null, town = "Ashford"))
+        )
+        assertEquals(
+            "270 Broadway, Little Bourton",
+            NominatimClient.toAddress(reverse(city = null, village = "Little Bourton"))
+        )
+        assertEquals(
+            "270 Broadway, Tribeca",
+            NominatimClient.toAddress(reverse(city = null, suburb = "Tribeca"))
+        )
+    }
+
+    @Test
+    fun `a road with no locality still produces an address`() {
+        assertEquals("270 Broadway", NominatimClient.toAddress(reverse(city = null)))
     }
 }

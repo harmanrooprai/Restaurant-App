@@ -116,6 +116,14 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     private val nameSearchState = MutableStateFlow<NameSearchUiState>(NameSearchUiState.Idle)
     val nameSearch: StateFlow<NameSearchUiState> = nameSearchState.asStateFlow()
 
+    /** Id of the restaurant currently having its address looked up, if any. */
+    private val resolvingAddressFor = MutableStateFlow<Long?>(null)
+    val resolvingAddress: StateFlow<Long?> = resolvingAddressFor.asStateFlow()
+
+    // Ids already tried this session, so a failed lookup isn't retried on every
+    // recomposition. Persistent failures are recorded on the row itself.
+    private val addressLookupsAttempted = mutableSetOf<Long>()
+
     /** Null until a location fix exists; drives whether distance sorting is meaningful. */
     val origin: StateFlow<GeoPoint?> = repository.searchOrigin
 
@@ -306,6 +314,22 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
             } else {
                 messageFor(result, areaLabel = "named \"$trimmed\" within 50 km")
             }
+        }
+    }
+
+    /**
+     * Looks up a street address for a restaurant that OpenStreetMap has no address tags
+     * for. Guarded by a set of ids already tried, because the detail screen calls this on
+     * composition and without it every recomposition would spend another request.
+     */
+    fun resolveAddressIfMissing(restaurant: Restaurant) {
+        if (restaurant.address.isNotBlank() || restaurant.addressLookupFailed) return
+        if (!addressLookupsAttempted.add(restaurant.id)) return
+
+        viewModelScope.launch {
+            resolvingAddressFor.value = restaurant.id
+            repository.resolveAddress(restaurant)
+            resolvingAddressFor.value = null
         }
     }
 

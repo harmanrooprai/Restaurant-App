@@ -452,7 +452,9 @@ private fun RestaurantRow(
             ) {
                 Text(restaurant.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${restaurant.cuisine} · ${restaurant.address}",
+                    // Blank until the address is looked up, which happens when the
+                    // restaurant is opened.
+                    "${restaurant.cuisine} · ${restaurant.address.ifBlank { "Address not listed" }}",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 item.distanceMeters?.let { meters ->

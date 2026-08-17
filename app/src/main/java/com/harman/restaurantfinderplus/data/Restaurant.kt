@@ -26,6 +26,9 @@ data class Restaurant(
     val isFavorite: Boolean = false,
     val isVisited: Boolean = false,
     val personalNote: String = "",
+    // Set once a reverse-geocode lookup has come back empty, so a spot with genuinely no
+    // nearby addressable feature isn't looked up again every time it's opened.
+    val addressLookupFailed: Boolean = false,
     // Where the row came from. Every restaurant is fetched from OpenStreetMap now that
     // the seeded development data has been removed.
     val sourceType: String = SOURCE_OSM

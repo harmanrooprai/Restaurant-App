@@ -88,6 +88,43 @@ class RestaurantRepository(
         }
     }
 
+    /**
+     * Fills in a missing address by reverse geocoding the restaurant's coordinates.
+     *
+     * Called when a restaurant is opened rather than for every fetched row: Nominatim's
+     * policy caps clients at one request per second and forbids bulk geocoding, and a
+     * single 2 km search can return ~889 restaurants. One lookup per place actually
+     * viewed stays comfortably inside that, and the answer is cached permanently.
+     */
+    suspend fun resolveAddress(restaurant: Restaurant) {
+        if (restaurant.address.isNotBlank() || restaurant.addressLookupFailed) return
+
+        throttleNominatim()
+
+        val resolved = try {
+            NominatimClient.toAddress(
+                nominatimApi.reverse(
+                    latitude = restaurant.latitude,
+                    longitude = restaurant.longitude,
+                    format = "json",
+                    zoom = NominatimClient.BUILDING_ZOOM
+                )
+            )
+        } catch (e: Exception) {
+            null
+        }
+
+        // Record the dead end either way, so somewhere with no addressable feature nearby
+        // isn't looked up again on every reopen.
+        dao.update(
+            if (resolved.isNullOrBlank()) {
+                restaurant.copy(addressLookupFailed = true)
+            } else {
+                restaurant.copy(address = resolved)
+            }
+        )
+    }
+
     private suspend fun throttleNominatim() {
         val since = System.currentTimeMillis() - lastPlaceSearchAt
         if (since < NOMINATIM_MIN_INTERVAL_MS) {
