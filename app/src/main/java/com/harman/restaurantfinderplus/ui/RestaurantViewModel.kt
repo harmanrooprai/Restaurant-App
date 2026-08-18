@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.harman.restaurantfinderplus.data.Collection
+import com.harman.restaurantfinderplus.data.CollectionWithCount
 import com.harman.restaurantfinderplus.data.GeoPoint
 import com.harman.restaurantfinderplus.data.GeoUtils
 import com.harman.restaurantfinderplus.data.Place
@@ -61,6 +62,13 @@ enum class SearchRadius(val meters: Int, val label: String) {
     FIVE_KM(5_000, "5 km")
 }
 
+
+/** Filters applied inside one collection, kept separate from the main list's filters. */
+data class CollectionContentsFilter(
+    val query: String = "",
+    val cuisine: String = "",
+    val venueType: String = ""
+)
 /** Ordering applied to the visible list. */
 enum class SortOrder(val label: String) {
     NAME("Name"),
@@ -243,6 +251,83 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         viewModelScope.launch {
             val collection = repository.createCollection(name) ?: return@launch
             repository.setInCollection(restaurantId, collection.id, member = true)
+        }
+    }
+
+    // --- collection management screen -----------------------------------------------
+
+    val collectionsWithCounts: StateFlow<List<CollectionWithCount>> =
+        repository.getCollectionsWithCounts()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val collectionFilterState = MutableStateFlow(CollectionContentsFilter())
+    val collectionFilter: StateFlow<CollectionContentsFilter> =
+        collectionFilterState.asStateFlow()
+
+    fun onCollectionQueryChange(query: String) {
+        collectionFilterState.update { it.copy(query = query) }
+    }
+
+    fun onCollectionCuisineChange(cuisine: String) {
+        collectionFilterState.update { it.copy(cuisine = cuisine) }
+    }
+
+    fun onCollectionVenueTypeChange(venueType: String) {
+        collectionFilterState.update { it.copy(venueType = venueType) }
+    }
+
+    /** Called when the screen opens so filters don't carry over between collections. */
+    fun resetCollectionFilters() {
+        collectionFilterState.value = CollectionContentsFilter()
+    }
+
+    fun collection(id: Long): Flow<Collection?> = repository.getCollection(id)
+
+    /**
+     * Contents of one collection, narrowed by that screen's own filters.
+     *
+     * A cold Flow for the same reason as restaurantById: the screen calls this during
+     * composition, and stateIn would start a fresh coroutine on every recomposition.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun collectionContents(collectionId: Long): Flow<List<Restaurant>> =
+        collectionFilterState.flatMapLatest { filter ->
+            repository.search(
+                query = filter.query,
+                cuisine = filter.cuisine,
+                venueType = filter.venueType,
+                collectionId = collectionId
+            )
+        }
+
+    fun createCollection(name: String) {
+        viewModelScope.launch { repository.createCollection(name) }
+    }
+
+    fun renameCollection(id: Long, name: String) {
+        viewModelScope.launch { repository.renameCollection(id, name) }
+    }
+
+    fun deleteCollection(id: Long) {
+        viewModelScope.launch {
+            repository.deleteCollection(id)
+            // Stop filtering by a collection that no longer exists, which would otherwise
+            // leave the main list permanently empty with no visible cause.
+            if (filterState.value.collectionId == id) {
+                filterState.update { it.copy(collectionId = 0) }
+            }
+        }
+    }
+
+    fun duplicateCollection(collection: CollectionWithCount) {
+        viewModelScope.launch {
+            repository.duplicateCollection(collection.id, collection.name)
+        }
+    }
+
+    fun removeFromCollection(restaurantId: Long, collectionId: Long) {
+        viewModelScope.launch {
+            repository.setInCollection(restaurantId, collectionId, member = false)
         }
     }
 

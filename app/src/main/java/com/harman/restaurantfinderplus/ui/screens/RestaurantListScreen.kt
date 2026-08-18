@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -80,7 +81,8 @@ private const val ALL_COLLECTIONS_LABEL = "All restaurants"
 @Composable
 fun RestaurantListScreen(
     viewModel: RestaurantViewModel,
-    onRestaurantClick: (Long) -> Unit
+    onRestaurantClick: (Long) -> Unit,
+    onCollectionsClick: () -> Unit
 ) {
     val restaurants by viewModel.restaurants.collectAsStateWithLifecycle()
     val cuisines by viewModel.cuisines.collectAsStateWithLifecycle()
@@ -152,6 +154,9 @@ fun RestaurantListScreen(
                             Icons.Filled.TravelExplore,
                             contentDescription = "Search another area"
                         )
+                    }
+                    IconButton(onClick = onCollectionsClick) {
+                        Icon(Icons.Filled.Bookmarks, contentDescription = "Collections")
                     }
                     IconButton(
                         onClick = {
@@ -354,7 +359,7 @@ fun RestaurantListScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> Dropdown(
+internal fun <T> Dropdown(
     label: String,
     selectedLabel: String,
     options: List<T>,

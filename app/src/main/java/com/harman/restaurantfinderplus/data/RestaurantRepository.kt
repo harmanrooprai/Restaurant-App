@@ -174,6 +174,49 @@ class RestaurantRepository(
         }
     }
 
+    fun getCollectionsWithCounts(): Flow<List<CollectionWithCount>> =
+        dao.getCollectionsWithCounts()
+
+    fun getCollection(id: Long): Flow<Collection?> = dao.getCollection(id)
+
+    suspend fun renameCollection(id: Long, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty()) dao.renameCollection(id, trimmed)
+    }
+
+    suspend fun deleteCollection(id: Long) = dao.deleteCollection(id)
+
+    /**
+     * Copies a collection and everything in it, under a name that doesn't collide.
+     *
+     * Membership rows are duplicated rather than shared, so editing the copy leaves the
+     * original alone - which is the point of making one.
+     */
+    suspend fun duplicateCollection(id: Long, sourceName: String): Collection? {
+        val copy = createCollection(nextCopyName(sourceName)) ?: return null
+
+        val members = dao.getRestaurantIdsIn(id)
+        if (members.isNotEmpty()) {
+            dao.addAllToCollection(
+                members.map { RestaurantCollectionCrossRef(it, copy.id) }
+            )
+        }
+        return copy
+    }
+
+    /**
+     * "Date night" -> "Date night (copy)", then "(copy 2)" and so on. Collection names are
+     * unique, so duplicating twice would otherwise silently fold into the first copy.
+     */
+    private suspend fun nextCopyName(sourceName: String): String {
+        val first = "$sourceName (copy)"
+        if (dao.countCollectionsNamed(first) == 0) return first
+
+        var suffix = 2
+        while (dao.countCollectionsNamed("$sourceName (copy $suffix)") > 0) suffix++
+        return "$sourceName (copy $suffix)"
+    }
+
     suspend fun setFavorite(restaurant: Restaurant, isFavorite: Boolean) {
         dao.update(restaurant.copy(isFavorite = isFavorite))
     }

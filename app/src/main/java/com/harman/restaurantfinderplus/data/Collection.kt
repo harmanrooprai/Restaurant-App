@@ -50,3 +50,15 @@ data class RestaurantCollectionCrossRef(
     val restaurantId: Long,
     val collectionId: Long
 )
+
+/**
+ * A collection plus its size, for the management screen.
+ *
+ * Not an entity - it's a query projection, so the count is computed on read rather than
+ * stored and kept in sync on every membership change.
+ */
+data class CollectionWithCount(
+    val id: Long,
+    val name: String,
+    val restaurantCount: Int
+)

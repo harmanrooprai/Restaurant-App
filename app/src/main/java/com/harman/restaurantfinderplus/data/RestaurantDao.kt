@@ -120,4 +120,40 @@ interface RestaurantDao {
         latitude: Double,
         longitude: Double
     )
+
+    // --- collection management -----------------------------------------------------
+
+    /**
+     * Collections with how many restaurants each holds. A LEFT JOIN so a newly created,
+     * still-empty collection appears with a count of zero rather than vanishing.
+     */
+    @Query(
+        """
+        SELECT c.id AS id, c.name AS name, COUNT(rc.restaurantId) AS restaurantCount
+        FROM collections c
+        LEFT JOIN restaurant_collection rc ON rc.collectionId = c.id
+        GROUP BY c.id, c.name
+        ORDER BY c.name ASC
+        """
+    )
+    fun getCollectionsWithCounts(): Flow<List<CollectionWithCount>>
+
+    @Query("SELECT * FROM collections WHERE id = :id")
+    fun getCollection(id: Long): Flow<Collection?>
+
+    @Query("UPDATE collections SET name = :name WHERE id = :id")
+    suspend fun renameCollection(id: Long, name: String)
+
+    /** Membership rows go with it via the cross-ref table's CASCADE. */
+    @Query("DELETE FROM collections WHERE id = :id")
+    suspend fun deleteCollection(id: Long)
+
+    @Query("SELECT restaurantId FROM restaurant_collection WHERE collectionId = :collectionId")
+    suspend fun getRestaurantIdsIn(collectionId: Long): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addAllToCollection(crossRefs: List<RestaurantCollectionCrossRef>)
+
+    @Query("SELECT COUNT(*) FROM collections WHERE name = :name")
+    suspend fun countCollectionsNamed(name: String): Int
 }
