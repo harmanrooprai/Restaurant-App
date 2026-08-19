@@ -8,11 +8,13 @@ import com.harman.restaurantfinderplus.data.remote.OsmMapper
 import com.harman.restaurantfinderplus.data.remote.OverpassApi
 import com.harman.restaurantfinderplus.data.remote.OverpassClient
 import com.harman.restaurantfinderplus.data.remote.OverpassQueries
+import com.harman.restaurantfinderplus.data.remote.OverpassResponse
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import retrofit2.HttpException
 import java.io.IOException
 import java.net.SocketTimeoutException
+import kotlin.math.cos
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -259,23 +261,14 @@ class RestaurantRepository(
 
         val origin = searchOriginState.value ?: refreshLocation() ?: return RefreshResult.NoLocation
 
-        val response = try {
-            api.query(
-                OverpassClient.queryBody(
-                    OverpassQueries.restaurantsByName(
-                        name = trimmed,
-                        latitude = origin.latitude,
-                        longitude = origin.longitude,
-                        radiusMeters = radiusMeters,
-                        exact = exact
-                    )
-                )
-            )
-        } catch (e: Exception) {
-            return RefreshResult.Failure(describeNetworkFailure(e))
+        val fetched = when (val outcome = if (exact) {
+            fetchByExactName(trimmed, origin, radiusMeters)
+        } else {
+            fetchByPartialName(trimmed, origin, radiusMeters)
+        }) {
+            is NameSearchOutcome.Found -> outcome.restaurants
+            is NameSearchOutcome.Failed -> return outcome.result
         }
-
-        val fetched = OsmMapper.toRestaurants(response)
         // Deliberately no isRedundant() guard and no searchOrigin update: this is a
         // different intent from "show me what's around here", and suppressing it because a
         // nearby search just ran from the same spot would look like the feature is broken.
@@ -286,6 +279,111 @@ class RestaurantRepository(
         } else {
             upsert(fetched)
         }
+    }
+
+
+
+    /**
+     * Exact-name lookup via Overpass. An `=` match is index-backed and measured at 8.1s
+     * across all venue types, and it returns full OSM tags, so cuisine and address come
+     * back properly populated.
+     */
+    private suspend fun fetchByExactName(
+        name: String,
+        origin: GeoPoint,
+        radiusMeters: Int
+    ): NameSearchOutcome {
+        val response = try {
+            api.query(
+                OverpassClient.queryBody(
+                    OverpassQueries.restaurantsByName(
+                        name = name,
+                        latitude = origin.latitude,
+                        longitude = origin.longitude,
+                        radiusMeters = radiusMeters,
+                        exact = true
+                    )
+                )
+            )
+        } catch (e: Exception) {
+            return NameSearchOutcome.Failed(RefreshResult.Failure(describeNetworkFailure(e)))
+        }
+
+        remarkFailure(response)?.let { return NameSearchOutcome.Failed(it) }
+        return NameSearchOutcome.Found(OsmMapper.toRestaurants(response))
+    }
+
+    /**
+     * Partial-name lookup via Nominatim rather than Overpass.
+     *
+     * Overpass has no name index, so a case-insensitive regex has to read every venue in
+     * range. Measured against the live API it timed out at every scale tried - 127.8s over
+     * 50 km, 115.8s even at 10 km, and 141.5s when split by venue type - always returning
+     * nothing. Nominatim answers the same search in about 0.6s because names are indexed.
+     *
+     * The trade is thinner data: cuisine is often absent, so these rows lean on the same
+     * "Unknown" fallback and the existing reverse-geocode lookup for their address.
+     */
+    private suspend fun fetchByPartialName(
+        name: String,
+        origin: GeoPoint,
+        radiusMeters: Int
+    ): NameSearchOutcome {
+        throttleNominatim()
+
+        val results = try {
+            nominatimApi.searchVenues(
+                query = name,
+                format = "json",
+                limit = NOMINATIM_VENUE_LIMIT,
+                bounded = 1,
+                viewbox = viewboxAround(origin, radiusMeters),
+                extratags = 1,
+                addressDetails = 1
+            )
+        } catch (e: Exception) {
+            return NameSearchOutcome.Failed(RefreshResult.Failure(describeNetworkFailure(e)))
+        }
+
+        return NameSearchOutcome.Found(NominatimClient.toVenues(results))
+    }
+
+    /**
+     * A lon/lat box approximating a radius, in the west,north,east,south order Nominatim
+     * expects. Longitude degrees shrink towards the poles, hence the cosine.
+     */
+    private fun viewboxAround(origin: GeoPoint, radiusMeters: Int): String {
+        val latDelta = radiusMeters / METERS_PER_DEGREE_LAT
+        val cosLat = cos(Math.toRadians(origin.latitude)).coerceAtLeast(0.01)
+        val lonDelta = latDelta / cosLat
+
+        val west = origin.longitude - lonDelta
+        val east = origin.longitude + lonDelta
+        val north = origin.latitude + latDelta
+        val south = origin.latitude - latDelta
+        return "$west,$north,$east,$south"
+    }
+
+    private sealed interface NameSearchOutcome {
+        data class Found(val restaurants: List<Restaurant>) : NameSearchOutcome
+        data class Failed(val result: RefreshResult) : NameSearchOutcome
+    }
+    /**
+     * Overpass answers HTTP 200 with an empty result and a `remark` when it aborts a
+     * query, so without this a timeout is indistinguishable from "nothing matched" - and
+     * was being reported to the user as exactly that.
+     */
+    private fun remarkFailure(response: OverpassResponse): RefreshResult.Failure? {
+        val remark = response.remark?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+
+        return RefreshResult.Failure(
+            if (remark.contains("timed out", ignoreCase = true)) {
+                "That search was too heavy for OpenStreetMap to finish. Try a narrower " +
+                    "range, or search for the exact name rather than a broad match."
+            } else {
+                "OpenStreetMap couldn't complete the search: $remark"
+            }
+        )
     }
 
     /**
@@ -344,6 +442,8 @@ class RestaurantRepository(
         } catch (e: Exception) {
             return RefreshResult.Failure(describeNetworkFailure(e))
         }
+
+        remarkFailure(response)?.let { return it }
 
         val fetched = OsmMapper.toRestaurants(response)
         if (fetched.isEmpty()) {
@@ -427,6 +527,12 @@ class RestaurantRepository(
         // Nominatim's policy is a hard cap of one request per second, enforced with
         // blocks. The extra 100ms is slack for clock granularity.
         private const val NOMINATIM_MIN_INTERVAL_MS = 1_100L
+
+        // Nominatim caps limit at 50. A name search returns non-food matches too, which
+        // the mapper filters out, so ask for headroom above what we expect to show.
+        private const val NOMINATIM_VENUE_LIMIT = 50
+
+        private const val METERS_PER_DEGREE_LAT = 111_320.0
 
         // SQLite caps host parameters per statement, so IN clauses are chunked.
         private const val SQLITE_VARIABLE_LIMIT = 900

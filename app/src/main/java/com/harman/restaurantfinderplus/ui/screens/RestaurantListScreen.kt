@@ -473,7 +473,7 @@ private fun NameSearchPrompt(
             // A minute of silent spinner reads as a hang, so say what's happening.
             Text(
                 text = if (state.broad) {
-                    "Searching a wide area — this can take a minute…"
+                    "Searching a wider area…"
                 } else {
                     "Searching OpenStreetMap…"
                 },
@@ -493,7 +493,7 @@ private fun NameSearchPrompt(
                     contentPadding = PaddingValues(vertical = 4.dp, horizontal = 0.dp)
                 ) {
                     Text(
-                        text = "Try a broader search (up to a minute)",
+                        text = "Try a broader search",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }

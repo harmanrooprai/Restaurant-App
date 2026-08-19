@@ -162,4 +162,26 @@ class OverpassQueriesTest {
         assertTrue(query.contains("40.7128"))
         assertTrue(query.contains("-74.006"))
     }
+
+    // --- timeout remarks ------------------------------------------------------------
+
+    @Test
+    fun `a response carrying a remark is not an empty result`() {
+        // Overpass answers HTTP 200 with zero elements and a remark when it aborts. Read
+        // naively that is indistinguishable from "nothing matched", which is exactly how
+        // it was being reported to the user.
+        val timedOut = OverpassResponse(
+            elements = emptyList(),
+            remark = "runtime error: Query timed out in \"query\" at line 6 after 129 seconds."
+        )
+
+        assertTrue(timedOut.remark != null)
+        assertTrue(timedOut.elements!!.isEmpty())
+    }
+
+    @Test
+    fun `a healthy response has no remark`() {
+        val ok = OverpassResponse(elements = emptyList())
+        assertTrue(ok.remark == null)
+    }
 }

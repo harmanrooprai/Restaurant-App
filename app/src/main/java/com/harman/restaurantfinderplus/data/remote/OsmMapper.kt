@@ -56,7 +56,7 @@ object OsmMapper {
      * e.g. "italian;pizza" or "middle_eastern". Keep the first value so it groups
      * cleanly in the cuisine filter, and make it presentable.
      */
-    private fun parseCuisine(raw: String?): String {
+    internal fun parseCuisine(raw: String?): String {
         val first = raw?.split(';')
             ?.firstOrNull()
             ?.trim()
