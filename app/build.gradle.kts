@@ -70,6 +70,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.coroutines.android)
+    implementation(libs.osmdroid)
 
     debugImplementation(libs.compose.ui.tooling)
 

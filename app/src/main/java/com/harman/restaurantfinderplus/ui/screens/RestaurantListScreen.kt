@@ -45,6 +45,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,9 @@ import kotlin.math.roundToInt
 
 /** What to do once the location permission dialog comes back granted. */
 private enum class PendingLocationAction { SEARCH, SORT_BY_DISTANCE }
+
+private const val TAB_LIST = 0
+private const val TAB_MAP = 1
 
 private const val ALL_CUISINES_LABEL = "All cuisines"
 private const val ALL_TYPES_LABEL = "All types"
@@ -94,10 +100,13 @@ fun RestaurantListScreen(
     val nameSearchState by viewModel.nameSearch.collectAsStateWithLifecycle()
     val venueTypes by viewModel.venueTypes.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val origin by viewModel.origin.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showPlaceDialog by remember { mutableStateOf(false) }
     var filtersExpanded by remember { mutableStateOf(false) }
+    // rememberSaveable so switching to the map and rotating does not bounce back to the list.
+    var selectedTab by rememberSaveable { mutableStateOf(TAB_LIST) }
 
     // Both the location button and the distance sort need permission, and the dialog
     // result arrives asynchronously - so remember which one asked for it.
@@ -336,23 +345,62 @@ fun RestaurantListScreen(
                 }
             }
 
-            if (restaurants.isEmpty()) {
-                EmptyState(isFiltered = filter.isActive)
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(restaurants, key = { it.restaurant.id }) { item ->
-                        RestaurantRow(
-                            item = item,
-                            onClick = { onRestaurantClick(item.restaurant.id) },
-                            onToggleFavorite = { viewModel.toggleFavorite(item.restaurant) }
-                        )
-                    }
-                }
+            // Tabs sit below the search field and filters, so both views show the same
+            // filtered set and one set of controls serves both.
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == TAB_LIST,
+                    onClick = { selectedTab = TAB_LIST },
+                    text = { Text("List") }
+                )
+                Tab(
+                    selected = selectedTab == TAB_MAP,
+                    onClick = { selectedTab = TAB_MAP },
+                    text = { Text("Map") }
+                )
             }
+
+            when (selectedTab) {
+                TAB_MAP -> RestaurantMapScreen(
+                    restaurants = restaurants.map { it.restaurant },
+                    origin = origin,
+                    onRestaurantClick = onRestaurantClick
+                )
+
+                else -> RestaurantList(
+                    restaurants = restaurants,
+                    isFiltered = filter.isActive,
+                    onRestaurantClick = onRestaurantClick,
+                    onToggleFavorite = { viewModel.toggleFavorite(it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestaurantList(
+    restaurants: List<RestaurantListItem>,
+    isFiltered: Boolean,
+    onRestaurantClick: (Long) -> Unit,
+    onToggleFavorite: (Restaurant) -> Unit
+) {
+    if (restaurants.isEmpty()) {
+        EmptyState(isFiltered = isFiltered)
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(restaurants, key = { it.restaurant.id }) { item ->
+            RestaurantRow(
+                item = item,
+                onClick = { onRestaurantClick(item.restaurant.id) },
+                onToggleFavorite = { onToggleFavorite(item.restaurant) }
+            )
         }
     }
 }

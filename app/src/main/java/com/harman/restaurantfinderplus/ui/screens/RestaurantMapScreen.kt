@@ -1,0 +1,181 @@
+package com.harman.restaurantfinderplus.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import com.harman.restaurantfinderplus.data.MapMarkers
+import com.harman.restaurantfinderplus.data.Restaurant
+import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import com.harman.restaurantfinderplus.data.GeoPoint as AppGeoPoint
+import org.osmdroid.util.GeoPoint as OsmGeoPoint
+
+private const val DEFAULT_ZOOM = 14.0
+
+/**
+ * Shows the same filtered venues as the list, as pins on OpenStreetMap tiles.
+ *
+ * osmdroid is a View library rather than a Compose one, so this bridges through
+ * AndroidView. That brings the usual interop obligations: the MapView has a lifecycle of
+ * its own, and its markers are mutable state that has to be reconciled by hand rather
+ * than re-rendered declaratively.
+ */
+@Composable
+fun RestaurantMapScreen(
+    restaurants: List<Restaurant>,
+    origin: AppGeoPoint?,
+    onRestaurantClick: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (restaurants.isEmpty()) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Nothing to show on the map yet. Search for places first.",
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
+    }
+
+    // Tracks where the map is looking, so the drawn subset follows the view rather than
+    // being fixed to wherever it started.
+    var centre by remember {
+        mutableStateOf(origin ?: AppGeoPoint(restaurants[0].latitude, restaurants[0].longitude))
+    }
+
+    val markers = remember(restaurants, centre) {
+        MapMarkers.nearestTo(centre, restaurants)
+    }
+
+    val mapView = rememberMapView()
+    var hasCentred by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                // Centre once. Re-centring on every update would fight the user every
+                // time they panned, since panning is what triggers an update.
+                if (!hasCentred) {
+                    view.controller.setCenter(OsmGeoPoint(centre.latitude, centre.longitude))
+                    hasCentred = true
+                }
+
+                view.overlays.clear()
+
+                markers.visible.forEach { restaurant ->
+                    view.overlays.add(
+                        Marker(view).apply {
+                            position = OsmGeoPoint(restaurant.latitude, restaurant.longitude)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                            title = restaurant.name
+                            snippet = listOf(
+                                restaurant.cuisine,
+                                Restaurant.venueTypeLabel(restaurant.venueType)
+                            ).joinToString(" · ")
+                            setOnMarkerClickListener { _, _ ->
+                                onRestaurantClick(restaurant.id)
+                                true
+                            }
+                        }
+                    )
+                }
+                view.invalidate()
+            }
+        )
+
+        if (markers.isCapped) {
+            Text(
+                text = "Showing ${markers.visible.size} of ${markers.total} — zoom in for more",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(8.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+
+    DisposableEffect(mapView) {
+        val listener = object : MapListener {
+            override fun onScroll(event: ScrollEvent?): Boolean {
+                centre = mapView.mapCentre()
+                return false
+            }
+
+            override fun onZoom(event: ZoomEvent?): Boolean {
+                centre = mapView.mapCentre()
+                return false
+            }
+        }
+        // osmdroid fires scroll events continuously while dragging; the delay coalesces
+        // them so overlays are rebuilt once the gesture settles rather than every frame.
+        mapView.addMapListener(
+            DelayedMapListener(listener, MAP_SETTLE_MS)
+        )
+
+        onDispose { mapView.overlays.clear() }
+    }
+}
+
+private const val MAP_SETTLE_MS = 300L
+
+private fun MapView.mapCentre(): AppGeoPoint =
+    AppGeoPoint(mapCenter.latitude, mapCenter.longitude)
+
+/**
+ * Creates the MapView once and drives its lifecycle.
+ *
+ * Without the onPause/onDetach, osmdroid's tile-loading threads keep running after the
+ * map leaves the screen - switching to the list tab and back would accumulate them.
+ */
+@Composable
+private fun rememberMapView(): MapView {
+    val context = LocalContext.current
+
+    val mapView = remember {
+        MapView(context).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            controller.setZoom(DEFAULT_ZOOM)
+        }
+    }
+
+    DisposableEffect(mapView) {
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onDetach()
+        }
+    }
+    return mapView
+}

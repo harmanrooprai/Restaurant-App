@@ -43,3 +43,42 @@ object GeoUtils {
         return EARTH_RADIUS_METERS * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
 }
+
+/**
+ * What the map should draw right now: the nearest [MapMarkers.limit] venues to the centre
+ * of the view, plus the true total so the UI can say how many are hidden.
+ */
+data class MapMarkers(
+    val visible: List<Restaurant>,
+    val total: Int
+) {
+    val isCapped: Boolean get() = total > visible.size
+
+    companion object {
+        /**
+         * osmdroid draws one overlay object per marker, and a 2 km search already returns
+         * ~1,770 venues, so everything is drawn only when there is little enough to stay
+         * responsive. Sorting by distance means the cap keeps what is under the user's
+         * view rather than an arbitrary slice.
+         */
+        const val LIMIT = 300
+
+        fun nearestTo(
+            centre: GeoPoint?,
+            venues: List<Restaurant>,
+            limit: Int = LIMIT
+        ): MapMarkers {
+            if (venues.size <= limit) return MapMarkers(venues, venues.size)
+
+            // With nowhere to measure from, any subset is as good as another.
+            val ordered = if (centre == null) {
+                venues
+            } else {
+                venues.sortedBy {
+                    GeoUtils.distanceMeters(centre, it.latitude, it.longitude)
+                }
+            }
+            return MapMarkers(ordered.take(limit), venues.size)
+        }
+    }
+}
