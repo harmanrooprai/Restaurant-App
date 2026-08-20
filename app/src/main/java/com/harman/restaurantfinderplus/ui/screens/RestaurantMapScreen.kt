@@ -1,5 +1,13 @@
 package com.harman.restaurantfinderplus.ui.screens
 
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import com.harman.restaurantfinderplus.data.MapMarkers
+import com.harman.restaurantfinderplus.data.MarkerStyle
 import com.harman.restaurantfinderplus.data.Restaurant
 import org.osmdroid.events.DelayedMapListener
 import org.osmdroid.events.MapListener
@@ -31,7 +41,11 @@ import org.osmdroid.views.overlay.Marker
 import com.harman.restaurantfinderplus.data.GeoPoint as AppGeoPoint
 import org.osmdroid.util.GeoPoint as OsmGeoPoint
 
-private const val DEFAULT_ZOOM = 14.0
+// Street level rather than district level, so pins are separated enough to read the
+// letters on them instead of piling into one blob.
+private const val DEFAULT_ZOOM = 16.5
+
+private const val MARKER_SIZE_DP = 28f
 
 /**
  * Shows the same filtered venues as the list, as pins on OpenStreetMap tiles.
@@ -77,6 +91,10 @@ fun RestaurantMapScreen(
     val mapView = rememberMapView()
     var hasCentred by remember { mutableStateOf(false) }
 
+    val density = LocalDensity.current
+    val markerSizePx = remember(density) { with(density) { MARKER_SIZE_DP.dp.roundToPx() } }
+    val iconCache = remember(markerSizePx) { MarkerIconCache(markerSizePx) }
+
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { mapView },
@@ -95,7 +113,10 @@ fun RestaurantMapScreen(
                     view.overlays.add(
                         Marker(view).apply {
                             position = OsmGeoPoint(restaurant.latitude, restaurant.longitude)
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                            // Centre anchor, because the icon is a disc rather than a
+                            // pointed pin - a bottom anchor would sit it above its location.
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            icon = iconCache.iconFor(restaurant.name)
                             title = restaurant.name
                             snippet = listOf(
                                 restaurant.cuisine,
@@ -178,4 +199,57 @@ private fun rememberMapView(): MapView {
         }
     }
     return mapView
+}
+
+/**
+ * Builds and reuses the lettered pin icons.
+ *
+ * Caching matters: the map draws up to 300 markers, and chains repeat heavily, so a
+ * handful of distinct name/colour pairs typically covers the whole screen. Rendering a
+ * fresh bitmap per marker would allocate hundreds of them on every pan.
+ */
+private class MarkerIconCache(private val sizePx: Int) {
+
+    private val cache = mutableMapOf<String, Drawable>()
+
+    fun iconFor(name: String): Drawable {
+        val letter = MarkerStyle.letterFor(name)
+        val color = MarkerStyle.colorFor(name)
+        // Two venues sharing a name share an icon, which is the point of the whole scheme.
+        return cache.getOrPut("$letter@$color") { draw(letter, color) }
+    }
+
+    private fun draw(letter: String, color: Int): Drawable {
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val centre = sizePx / 2f
+        val radius = centre - sizePx * 0.06f
+
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(centre, centre, radius, fill)
+
+        // A white rim keeps pins legible against dark map features like water and parks.
+        val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = sizePx * 0.08f
+        }
+        canvas.drawCircle(centre, centre, radius, rim)
+
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = if (MarkerStyle.prefersDarkText(color)) Color.BLACK else Color.WHITE
+            textSize = sizePx * 0.52f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        // Centring text vertically needs the font metrics; drawText places the baseline,
+        // not the middle of the glyph.
+        val baseline = centre - (text.descent() + text.ascent()) / 2f
+        canvas.drawText(letter, centre, baseline, text)
+
+        return BitmapDrawable(Resources.getSystem(), bitmap)
+    }
 }

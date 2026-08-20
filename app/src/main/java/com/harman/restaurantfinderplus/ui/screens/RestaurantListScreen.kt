@@ -360,18 +360,23 @@ fun RestaurantListScreen(
                 )
             }
 
+            // weight(1f), not fillMaxSize: inside a Column the latter claims the whole
+            // column height rather than what's left, so the content overlapped the search
+            // bar and filters above it.
             when (selectedTab) {
                 TAB_MAP -> RestaurantMapScreen(
                     restaurants = restaurants.map { it.restaurant },
                     origin = origin,
-                    onRestaurantClick = onRestaurantClick
+                    onRestaurantClick = onRestaurantClick,
+                    modifier = Modifier.weight(1f)
                 )
 
                 else -> RestaurantList(
                     restaurants = restaurants,
                     isFiltered = filter.isActive,
                     onRestaurantClick = onRestaurantClick,
-                    onToggleFavorite = { viewModel.toggleFavorite(it) }
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -383,15 +388,16 @@ private fun RestaurantList(
     restaurants: List<RestaurantListItem>,
     isFiltered: Boolean,
     onRestaurantClick: (Long) -> Unit,
-    onToggleFavorite: (Restaurant) -> Unit
+    onToggleFavorite: (Restaurant) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (restaurants.isEmpty()) {
-        EmptyState(isFiltered = isFiltered)
+        EmptyState(isFiltered = isFiltered, modifier = modifier)
         return
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -551,9 +557,9 @@ private fun NameSearchPrompt(
 }
 
 @Composable
-private fun EmptyState(isFiltered: Boolean) {
+private fun EmptyState(isFiltered: Boolean, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
