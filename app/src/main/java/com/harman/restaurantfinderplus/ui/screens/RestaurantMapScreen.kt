@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -95,10 +96,13 @@ fun RestaurantMapScreen(
     val markerSizePx = remember(density) { with(density) { MARKER_SIZE_DP.dp.roundToPx() } }
     val iconCache = remember(markerSizePx) { MarkerIconCache(markerSizePx) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // clipToBounds because Compose does not clip interop views to their layout bounds, and
+    // osmdroid paints tiles past its own edges while applying scroll transforms - which is
+    // what let it draw over the tab bar directly above it.
+    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
         AndroidView(
             factory = { mapView },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clipToBounds(),
             update = { view ->
                 // Centre once. Re-centring on every update would fight the user every
                 // time they panned, since panning is what triggers an update.
@@ -187,6 +191,9 @@ private fun rememberMapView(): MapView {
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            // The native half of the same guarantee: osmdroid overlays draw through the
+            // View system, which the Compose clip does not govern.
+            clipToOutline = true
             controller.setZoom(DEFAULT_ZOOM)
         }
     }
