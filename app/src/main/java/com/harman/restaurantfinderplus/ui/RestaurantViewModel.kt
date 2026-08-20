@@ -7,6 +7,7 @@ import com.harman.restaurantfinderplus.data.Collection
 import com.harman.restaurantfinderplus.data.CollectionWithCount
 import com.harman.restaurantfinderplus.data.GeoPoint
 import com.harman.restaurantfinderplus.data.GeoUtils
+import com.harman.restaurantfinderplus.data.MapCamera
 import com.harman.restaurantfinderplus.data.Place
 import com.harman.restaurantfinderplus.data.PlaceSearchResult
 import com.harman.restaurantfinderplus.data.RefreshResult
@@ -145,6 +146,33 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     // recomposition. Persistent failures are recorded on the row itself.
     private val addressLookupsAttempted = mutableSetOf<Long>()
 
+
+    /**
+     * Where the map is looking, held here rather than in the map composable because
+     * opening a restaurant disposes that composable and takes its remembered state with
+     * it. Null until the map has been positioned once.
+     */
+    private val mapCameraState = MutableStateFlow<MapCamera?>(null)
+    val mapCamera: StateFlow<MapCamera?> = mapCameraState.asStateFlow()
+
+    fun onMapMoved(camera: MapCamera) {
+        mapCameraState.value = camera
+    }
+
+    /**
+     * Aims the map at a venue the user just opened, keeping whatever zoom they had chosen -
+     * re-centring at a default magnification would throw away half of what they set up.
+     */
+    fun focusMapOn(restaurant: Restaurant) {
+        mapCameraState.update { existing ->
+            existing?.centredOn(restaurant.latitude, restaurant.longitude)
+                ?: MapCamera(
+                    latitude = restaurant.latitude,
+                    longitude = restaurant.longitude,
+                    zoom = MapCamera.DEFAULT_ZOOM
+                )
+        }
+    }
     /** Null until a location fix exists; drives whether distance sorting is meaningful. */
     val origin: StateFlow<GeoPoint?> = repository.searchOrigin
 

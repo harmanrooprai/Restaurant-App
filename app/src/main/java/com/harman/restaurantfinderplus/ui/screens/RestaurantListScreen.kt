@@ -101,6 +101,7 @@ fun RestaurantListScreen(
     val venueTypes by viewModel.venueTypes.collectAsStateWithLifecycle()
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     val origin by viewModel.origin.collectAsStateWithLifecycle()
+    val mapCamera by viewModel.mapCamera.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showPlaceDialog by remember { mutableStateOf(false) }
@@ -367,6 +368,8 @@ fun RestaurantListScreen(
                 TAB_MAP -> RestaurantMapScreen(
                     restaurants = restaurants.map { it.restaurant },
                     origin = origin,
+                    camera = mapCamera,
+                    onCameraMoved = viewModel::onMapMoved,
                     onRestaurantClick = onRestaurantClick,
                     modifier = Modifier.weight(1f)
                 )
@@ -374,7 +377,12 @@ fun RestaurantListScreen(
                 else -> RestaurantList(
                     restaurants = restaurants,
                     isFiltered = filter.isActive,
-                    onRestaurantClick = onRestaurantClick,
+                    onRestaurantClick = { restaurant ->
+                        // Aim the map at whatever was opened, so switching to the Map tab
+                        // answers "where is this?" rather than showing the last position.
+                        viewModel.focusMapOn(restaurant)
+                        onRestaurantClick(restaurant.id)
+                    },
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
                     modifier = Modifier.weight(1f)
                 )
@@ -387,7 +395,7 @@ fun RestaurantListScreen(
 private fun RestaurantList(
     restaurants: List<RestaurantListItem>,
     isFiltered: Boolean,
-    onRestaurantClick: (Long) -> Unit,
+    onRestaurantClick: (Restaurant) -> Unit,
     onToggleFavorite: (Restaurant) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -404,7 +412,7 @@ private fun RestaurantList(
         items(restaurants, key = { it.restaurant.id }) { item ->
             RestaurantRow(
                 item = item,
-                onClick = { onRestaurantClick(item.restaurant.id) },
+                onClick = { onRestaurantClick(item.restaurant) },
                 onToggleFavorite = { onToggleFavorite(item.restaurant) }
             )
         }

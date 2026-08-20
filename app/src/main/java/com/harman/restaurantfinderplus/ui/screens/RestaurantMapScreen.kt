@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import com.harman.restaurantfinderplus.data.MapCamera
 import com.harman.restaurantfinderplus.data.MapMarkers
 import com.harman.restaurantfinderplus.data.MarkerStyle
 import com.harman.restaurantfinderplus.data.Restaurant
@@ -41,10 +42,6 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import com.harman.restaurantfinderplus.data.GeoPoint as AppGeoPoint
 import org.osmdroid.util.GeoPoint as OsmGeoPoint
-
-// Street level rather than district level, so pins are separated enough to read the
-// letters on them instead of piling into one blob.
-private const val DEFAULT_ZOOM = 16.5
 
 private const val MARKER_SIZE_DP = 28f
 
@@ -60,6 +57,8 @@ private const val MARKER_SIZE_DP = 28f
 fun RestaurantMapScreen(
     restaurants: List<Restaurant>,
     origin: AppGeoPoint?,
+    camera: MapCamera?,
+    onCameraMoved: (MapCamera) -> Unit,
     onRestaurantClick: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,17 +78,24 @@ fun RestaurantMapScreen(
         return
     }
 
-    // Tracks where the map is looking, so the drawn subset follows the view rather than
-    // being fixed to wherever it started.
-    var centre by remember {
-        mutableStateOf(origin ?: AppGeoPoint(restaurants[0].latitude, restaurants[0].longitude))
+    // Restored from the ViewModel, which outlives this composable - opening a restaurant
+    // disposes the map, so anything remembered here would be lost on the way back.
+    val startCamera = remember {
+        camera ?: MapCamera(
+            latitude = origin?.latitude ?: restaurants[0].latitude,
+            longitude = origin?.longitude ?: restaurants[0].longitude,
+            zoom = MapCamera.DEFAULT_ZOOM
+        )
     }
+
+    // Follows the view so the drawn subset tracks where the user has panned to.
+    var centre by remember { mutableStateOf(startCamera.centre) }
 
     val markers = remember(restaurants, centre) {
         MapMarkers.nearestTo(centre, restaurants)
     }
 
-    val mapView = rememberMapView()
+    val mapView = rememberMapView(startCamera.zoom)
     var hasCentred by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
@@ -107,7 +113,9 @@ fun RestaurantMapScreen(
                 // Centre once. Re-centring on every update would fight the user every
                 // time they panned, since panning is what triggers an update.
                 if (!hasCentred) {
-                    view.controller.setCenter(OsmGeoPoint(centre.latitude, centre.longitude))
+                    view.controller.setCenter(
+                        OsmGeoPoint(startCamera.latitude, startCamera.longitude)
+                    )
                     hasCentred = true
                 }
 
@@ -127,6 +135,12 @@ fun RestaurantMapScreen(
                                 Restaurant.venueTypeLabel(restaurant.venueType)
                             ).joinToString(" · ")
                             setOnMarkerClickListener { _, _ ->
+                                // Bank the position before navigating away, since this
+                                // composable is about to be disposed.
+                                onCameraMoved(
+                                    view.currentCamera()
+                                        .centredOn(restaurant.latitude, restaurant.longitude)
+                                )
                                 onRestaurantClick(restaurant.id)
                                 true
                             }
@@ -152,13 +166,14 @@ fun RestaurantMapScreen(
 
     DisposableEffect(mapView) {
         val listener = object : MapListener {
-            override fun onScroll(event: ScrollEvent?): Boolean {
-                centre = mapView.mapCentre()
-                return false
-            }
+            override fun onScroll(event: ScrollEvent?): Boolean = record()
 
-            override fun onZoom(event: ZoomEvent?): Boolean {
-                centre = mapView.mapCentre()
+            override fun onZoom(event: ZoomEvent?): Boolean = record()
+
+            private fun record(): Boolean {
+                val current = mapView.currentCamera()
+                centre = current.centre
+                onCameraMoved(current)
                 return false
             }
         }
@@ -174,8 +189,8 @@ fun RestaurantMapScreen(
 
 private const val MAP_SETTLE_MS = 300L
 
-private fun MapView.mapCentre(): AppGeoPoint =
-    AppGeoPoint(mapCenter.latitude, mapCenter.longitude)
+private fun MapView.currentCamera(): MapCamera =
+    MapCamera(mapCenter.latitude, mapCenter.longitude, zoomLevelDouble)
 
 /**
  * Creates the MapView once and drives its lifecycle.
@@ -184,7 +199,7 @@ private fun MapView.mapCentre(): AppGeoPoint =
  * map leaves the screen - switching to the list tab and back would accumulate them.
  */
 @Composable
-private fun rememberMapView(): MapView {
+private fun rememberMapView(initialZoom: Double): MapView {
     val context = LocalContext.current
 
     val mapView = remember {
@@ -194,7 +209,7 @@ private fun rememberMapView(): MapView {
             // The native half of the same guarantee: osmdroid overlays draw through the
             // View system, which the Compose clip does not govern.
             clipToOutline = true
-            controller.setZoom(DEFAULT_ZOOM)
+            controller.setZoom(initialZoom)
         }
     }
 

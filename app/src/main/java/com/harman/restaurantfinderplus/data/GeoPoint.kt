@@ -82,3 +82,26 @@ data class MapMarkers(
         }
     }
 }
+
+/**
+ * Where the map is looking.
+ *
+ * Held outside the map composable because navigating to a restaurant disposes it, and
+ * anything remembered there dies with it - which is why the map used to snap back to its
+ * default view every time you opened a place and came back.
+ */
+data class MapCamera(
+    val latitude: Double,
+    val longitude: Double,
+    val zoom: Double
+) {
+    val centre: GeoPoint get() = GeoPoint(latitude, longitude)
+
+    /** Re-aims at a venue without disturbing how far in the user had zoomed. */
+    fun centredOn(latitude: Double, longitude: Double): MapCamera =
+        copy(latitude = latitude, longitude = longitude)
+
+    companion object {
+        const val DEFAULT_ZOOM = 16.5
+    }
+}
