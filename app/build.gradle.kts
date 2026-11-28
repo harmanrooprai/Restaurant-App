@@ -15,11 +15,11 @@ kotlin {
 }
 
 android {
-    namespace = "com.harman.restaurantfinderplus"
+    namespace = "app.restaurantfinder"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.harman.restaurantfinderplus"
+        applicationId = "app.restaurantfinder"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
