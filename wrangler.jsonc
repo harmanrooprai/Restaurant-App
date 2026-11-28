@@ -1,0 +1,10 @@
+{
+  // Cloudflare Workers runs `wrangler deploy`, which will not guess where static files
+  // live - without this it fails with "Could not detect a directory containing static
+  // files". `web/` holds the shared-review landing page and nothing else.
+  "name": "restaurantfinder",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./web"
+  }
+}
