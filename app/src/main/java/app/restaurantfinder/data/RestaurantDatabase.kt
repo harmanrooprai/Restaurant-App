@@ -64,9 +64,38 @@ internal val MIGRATION_4_5_SQL = listOf(
 internal val MIGRATION_5_6_SQL = listOf(
     "ALTER TABLE restaurants ADD COLUMN rating INTEGER NOT NULL DEFAULT 0"
 )
+
+/**
+ * Statements for v6 -> v7: reviews received from other people.
+ *
+ * The unique index on (restaurantId, reviewerName) is what makes re-opening the same
+ * friend's link update their review instead of stacking duplicates.
+ */
+internal val MIGRATION_6_7_SQL = listOf(
+    """
+    CREATE TABLE IF NOT EXISTS friend_reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        restaurantId INTEGER NOT NULL,
+        reviewerName TEXT NOT NULL,
+        rating INTEGER NOT NULL,
+        note TEXT NOT NULL,
+        receivedAt INTEGER NOT NULL,
+        FOREIGN KEY(restaurantId) REFERENCES restaurants(id) ON UPDATE NO ACTION ON DELETE CASCADE
+    )
+    """.trimIndent(),
+    "CREATE INDEX IF NOT EXISTS index_friend_reviews_restaurantId " +
+        "ON friend_reviews(restaurantId)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS index_friend_reviews_restaurantId_reviewerName " +
+        "ON friend_reviews(restaurantId, reviewerName)"
+)
 @Database(
-    entities = [Restaurant::class, Collection::class, RestaurantCollectionCrossRef::class],
-    version = 6,
+    entities = [
+        Restaurant::class,
+        Collection::class,
+        RestaurantCollectionCrossRef::class,
+        FriendReview::class
+    ],
+    version = 7,
     exportSchema = false
 )
 abstract class RestaurantDatabase : RoomDatabase() {
@@ -131,6 +160,12 @@ abstract class RestaurantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_6_7_SQL.forEach(db::execSQL)
+            }
+        }
+
         fun getInstance(context: Context): RestaurantDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -138,7 +173,7 @@ abstract class RestaurantDatabase : RoomDatabase() {
                     RestaurantDatabase::class.java,
                     "restaurant_finder.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
             }

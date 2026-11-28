@@ -156,4 +156,23 @@ interface RestaurantDao {
 
     @Query("SELECT COUNT(*) FROM collections WHERE name = :name")
     suspend fun countCollectionsNamed(name: String): Int
+
+    // --- friends' reviews ------------------------------------------------------------
+
+    @Query("SELECT * FROM friend_reviews WHERE restaurantId = :restaurantId ORDER BY receivedAt DESC")
+    fun getFriendReviewsFor(restaurantId: Long): Flow<List<FriendReview>>
+
+    /**
+     * REPLACE here is deliberate, unlike elsewhere: the unique index is
+     * (restaurantId, reviewerName), so a conflict means the same person re-sent their
+     * review and the newer one should win.
+     */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFriendReview(review: FriendReview)
+
+    @Query("DELETE FROM friend_reviews WHERE id = :id")
+    suspend fun deleteFriendReview(id: Long)
+
+    @Query("SELECT * FROM restaurants WHERE osmId = :osmId LIMIT 1")
+    suspend fun findByOsmId(osmId: Long): Restaurant?
 }

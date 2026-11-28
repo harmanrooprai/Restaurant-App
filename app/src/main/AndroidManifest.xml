@@ -26,6 +26,27 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- Shared review links. The custom scheme works with nothing hosted; the
+                 https filter is unverified for now, so Android offers a chooser rather
+                 than opening straight into the app. App Links verification needs a
+                 published app, so it waits. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="restaurantfinder" android:host="r" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="restaurantfinder.pages.dev"
+                    android:pathPrefix="/r" />
+            </intent-filter>
         </activity>
     </application>
 

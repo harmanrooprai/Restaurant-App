@@ -59,6 +59,23 @@ object OverpassQueries {
         """.trimIndent()
     }
 
+
+    /**
+     * Fetches one venue by OSM id, for resolving a shared review's restaurant when it
+     * isn't already stored locally.
+     *
+     * Queries node and way for the same id because OSM numbers them in separate spaces -
+     * the id alone doesn't say which it is, and the wrong one simply returns nothing.
+     */
+    fun venueById(osmId: Long, timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): String =
+        """
+        [out:json][timeout:$timeoutSeconds];
+        (
+          node(id:$osmId);
+          way(id:$osmId);
+        );
+        out center tags;
+        """.trimIndent()
     /**
      * One exact-match clause per amenity type, for both nodes and ways.
      *

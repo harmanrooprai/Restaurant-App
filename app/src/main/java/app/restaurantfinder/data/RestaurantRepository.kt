@@ -219,6 +219,62 @@ class RestaurantRepository(
         return "$sourceName (copy $suffix)"
     }
 
+
+    // --- friends' reviews --------------------------------------------------------------
+
+    fun getFriendReviewsFor(restaurantId: Long): Flow<List<FriendReview>> =
+        dao.getFriendReviewsFor(restaurantId)
+
+    suspend fun deleteFriendReview(id: Long) = dao.deleteFriendReview(id)
+
+    /**
+     * Saves a review that arrived by link, returning the restaurant's local id so the UI
+     * can open it.
+     *
+     * The venue may be one the user has never searched for, so it is fetched from OSM by
+     * id when absent. The shared name is used as a placeholder if even that fails -
+     * better to keep the friend's opinion attached to a sparse row than to discard it
+     * because the network was down.
+     */
+    suspend fun saveSharedReview(shared: SharedReview): Long? {
+        val existing = dao.findByOsmId(shared.osmId)
+        val restaurantId = existing?.id ?: importVenue(shared) ?: return null
+
+        dao.upsertFriendReview(
+            FriendReview(
+                restaurantId = restaurantId,
+                reviewerName = shared.sender,
+                rating = shared.rating,
+                note = shared.note
+            )
+        )
+        return restaurantId
+    }
+
+    private suspend fun importVenue(shared: SharedReview): Long? {
+        val fetched = try {
+            OsmMapper.toRestaurants(
+                api.query(OverpassClient.queryBody(OverpassQueries.venueById(shared.osmId)))
+            ).firstOrNull()
+        } catch (e: Exception) {
+            null
+        }
+
+        val toInsert = fetched ?: Restaurant(
+            osmId = shared.osmId,
+            name = shared.name,
+            cuisine = "Unknown",
+            address = "",
+            // Unknown coordinates: the row stays searchable by name and the address
+            // lookup can fill it in later, but it is deliberately not placed on the map
+            // at a made-up location.
+            latitude = 0.0,
+            longitude = 0.0
+        )
+
+        dao.insertAll(listOf(toInsert))
+        return dao.findByOsmId(shared.osmId)?.id
+    }
     suspend fun setFavorite(restaurant: Restaurant, isFavorite: Boolean) {
         dao.update(restaurant.copy(isFavorite = isFavorite))
     }

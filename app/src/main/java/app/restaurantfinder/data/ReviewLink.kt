@@ -9,7 +9,9 @@ data class SharedReview(
     val osmId: Long,
     val name: String,
     val rating: Int,
-    val note: String
+    val note: String,
+    /** Who shared it. Falls back when a link carries no sender. */
+    val sender: String
 )
 
 /**
@@ -26,7 +28,7 @@ data class SharedReview(
 object ReviewLink {
 
     /** Bumped if the payload shape changes; older apps then refuse rather than misread. */
-    const val VERSION = 1
+    const val VERSION = 2
 
     const val SCHEME_LINK_PREFIX = "restaurantfinder://r#"
 
@@ -42,7 +44,10 @@ object ReviewLink {
      */
     const val MAX_NOTE_LENGTH = 280
 
-    fun encode(restaurant: Restaurant): String? {
+    /** Shown when a link carries no sender name. */
+    const val UNKNOWN_SENDER = "Someone"
+
+    fun encode(restaurant: Restaurant, sender: String): String? {
         val osmId = restaurant.osmId ?: return null
         val note = restaurant.personalNote.trim()
         if (note.length > MAX_NOTE_LENGTH) return null
@@ -53,6 +58,7 @@ object ReviewLink {
             .put("n", restaurant.name)
             .put("r", restaurant.rating)
             .put("x", note)
+            .put("s", sender.trim().take(UserProfile.MAX_NAME_LENGTH))
             .toString()
 
         return Base64.getUrlEncoder()
@@ -88,19 +94,21 @@ object ReviewLink {
             osmId = osmId,
             name = name,
             rating = json.optInt("r", 0).coerceIn(0, RestaurantRepository.MAX_RATING),
-            note = json.optString("x").trim().take(MAX_NOTE_LENGTH)
+            note = json.optString("x").trim().take(MAX_NOTE_LENGTH),
+            sender = json.optString("s").trim().take(UserProfile.MAX_NAME_LENGTH)
+                .ifEmpty { UNKNOWN_SENDER }
         )
     }
 
     /** The link itself, or null when the review is too long to encode. */
-    fun shareUrl(restaurant: Restaurant): String? =
-        encode(restaurant)?.let { WEB_LINK_PREFIX + it }
+    fun shareUrl(restaurant: Restaurant, sender: String): String? =
+        encode(restaurant, sender)?.let { WEB_LINK_PREFIX + it }
 
     /**
      * The message body. Carries a readable summary alongside the link so a recipient
      * without the app still gets something useful rather than an opaque URL.
      */
-    fun shareText(restaurant: Restaurant): String {
+    fun shareText(restaurant: Restaurant, sender: String): String {
         val stars = if (restaurant.rating > 0) {
             " " + "★".repeat(restaurant.rating) +
                 "☆".repeat(RestaurantRepository.MAX_RATING - restaurant.rating)
@@ -115,7 +123,7 @@ object ReviewLink {
 
         return buildString {
             append(restaurant.name).append(stars).append(where).append(note)
-            shareUrl(restaurant)?.let { append("\n\n").append(it) }
+            shareUrl(restaurant, sender)?.let { append("\n\n").append(it) }
         }
     }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.restaurantfinder.data.Collection
 import app.restaurantfinder.data.CollectionWithCount
+import app.restaurantfinder.data.FriendReview
 import app.restaurantfinder.data.GeoPoint
 import app.restaurantfinder.data.GeoUtils
 import app.restaurantfinder.data.MapCamera
@@ -13,6 +14,7 @@ import app.restaurantfinder.data.PlaceSearchResult
 import app.restaurantfinder.data.RefreshResult
 import app.restaurantfinder.data.Restaurant
 import app.restaurantfinder.data.RestaurantRepository
+import app.restaurantfinder.data.SharedReview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -359,6 +361,46 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         }
     }
 
+
+    // --- friends' reviews --------------------------------------------------------------
+
+    /** Null while nothing is being imported; carries the restaurant id once one lands. */
+    private val sharedReviewTargetState = MutableStateFlow<Long?>(null)
+    val sharedReviewTarget: StateFlow<Long?> = sharedReviewTargetState.asStateFlow()
+
+    private val importingReview = MutableStateFlow(false)
+    val importing: StateFlow<Boolean> = importingReview.asStateFlow()
+
+    fun friendReviewsFor(restaurantId: Long): Flow<List<FriendReview>> =
+        repository.getFriendReviewsFor(restaurantId)
+
+    fun deleteFriendReview(id: Long) {
+        viewModelScope.launch { repository.deleteFriendReview(id) }
+    }
+
+    /**
+     * Handles a review arriving from a shared link: stores it and reports which
+     * restaurant to open.
+     */
+    fun importSharedReview(shared: SharedReview) {
+        viewModelScope.launch {
+            importingReview.value = true
+            val restaurantId = repository.saveSharedReview(shared)
+            importingReview.value = false
+
+            if (restaurantId == null) {
+                refreshState.value =
+                    RefreshUiState.Error("Couldn't open that shared review. Check your connection.")
+            } else {
+                sharedReviewTargetState.value = restaurantId
+            }
+        }
+    }
+
+    /** Cleared once the UI has navigated, so returning doesn't re-trigger it. */
+    fun onSharedReviewOpened() {
+        sharedReviewTargetState.value = null
+    }
     fun hasLocationPermission(): Boolean = repository.hasLocationPermission()
 
     fun onRadiusChange(radius: SearchRadius) {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StarBorder
@@ -38,11 +39,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.restaurantfinder.data.Collection
+import app.restaurantfinder.data.FriendReview
+import app.restaurantfinder.data.UserProfile
 import app.restaurantfinder.data.Restaurant
 import app.restaurantfinder.data.RestaurantRepository
 import app.restaurantfinder.data.ReviewLink
@@ -67,6 +72,11 @@ fun RestaurantDetailScreen(
 
     var showNewCollectionDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val profile = remember(context) { UserProfile(context) }
+    var showNameDialog by remember { mutableStateOf(false) }
+
+    val friendReviewsFlow = remember(restaurantId) { viewModel.friendReviewsFor(restaurantId) }
+    val friendReviews by friendReviewsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     var noteText by remember { mutableStateOf("") }
     LaunchedEffect(restaurant?.id) {
@@ -89,7 +99,17 @@ fun RestaurantDetailScreen(
                 },
                 actions = {
                     restaurant?.let { current ->
-                        IconButton(onClick = { context.shareReview(current) }) {
+                        IconButton(
+                            onClick = {
+                                // Ask for a name once, so shared reviews arrive attributed
+                                // rather than as "Someone".
+                                if (profile.hasDisplayName) {
+                                    context.shareReview(current, profile.displayName)
+                                } else {
+                                    showNameDialog = true
+                                }
+                            }
+                        ) {
                             Icon(Icons.Filled.Share, contentDescription = "Share this review")
                         }
                     }
@@ -97,6 +117,18 @@ fun RestaurantDetailScreen(
             )
         }
     ) { innerPadding ->
+        if (showNameDialog) {
+            DisplayNameDialog(
+                initial = profile.displayName,
+                onConfirm = { name ->
+                    profile.displayName = name
+                    showNameDialog = false
+                    restaurant?.let { context.shareReview(it, profile.displayName) }
+                },
+                onDismiss = { showNameDialog = false }
+            )
+        }
+
         if (showNewCollectionDialog) {
             NewCollectionDialog(
                 onConfirm = { name ->
@@ -176,6 +208,13 @@ fun RestaurantDetailScreen(
                     viewModel.setInCollection(current.id, collectionId, member)
                 },
                 onCreate = { showNewCollectionDialog = true }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
+
+            FriendReviewsSection(
+                reviews = friendReviews,
+                onDelete = viewModel::deleteFriendReview
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
@@ -311,11 +350,105 @@ private fun RatingRow(
  * Plain text rather than a bare URL, so the message is readable even to someone without
  * the app - the link is an extra, not the whole payload.
  */
-private fun Context.shareReview(restaurant: Restaurant) {
+private fun Context.shareReview(restaurant: Restaurant, sender: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, restaurant.name)
-        putExtra(Intent.EXTRA_TEXT, ReviewLink.shareText(restaurant))
+        putExtra(Intent.EXTRA_TEXT, ReviewLink.shareText(restaurant, sender))
     }
     startActivity(Intent.createChooser(intent, "Share review"))
+}
+
+/**
+ * Reviews other people have shared with you for this place.
+ *
+ * Kept visually distinct from your own rating above: these are opinions you received, and
+ * conflating them with your own would be the one thing this section must not do.
+ */
+@Composable
+private fun FriendReviewsSection(
+    reviews: List<FriendReview>,
+    onDelete: (Long) -> Unit
+) {
+    Text("Friends' reviews", style = MaterialTheme.typography.titleSmall)
+
+    if (reviews.isEmpty()) {
+        Text(
+            text = "None yet. Shared reviews you open will appear here.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        return
+    }
+
+    reviews.forEach { review ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = review.reviewerName + "  " + starsFor(review.rating),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium
+                )
+                if (review.note.isNotBlank()) {
+                    Text(review.note, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            IconButton(onClick = { onDelete(review.id) }) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Remove " + review.reviewerName + "'s review"
+                )
+            }
+        }
+    }
+}
+
+private fun starsFor(rating: Int): String =
+    if (rating <= 0) {
+        ""
+    } else {
+        "★".repeat(rating) + "☆".repeat(RestaurantRepository.MAX_RATING - rating)
+    }
+
+/** Asked once, before the first share, so reviews arrive with a name on them. */
+@Composable
+private fun DisplayNameDialog(
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf(initial) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Your name") },
+        text = {
+            Column {
+                Text(
+                    text = "Shown to whoever you send reviews to.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(UserProfile.MAX_NAME_LENGTH) },
+                    placeholder = { Text("Sam") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) {
+                Text("Share")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

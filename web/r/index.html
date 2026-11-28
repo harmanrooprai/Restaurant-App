@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared review · Restaurant Finder+</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #faf9f7; color: #1b1b1b;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #14130f; color: #f2f1ee; }
+    .card { background: #1f1e1a !important; }
+    .secondary { color: #a8a6a0 !important; }
+  }
+  .card {
+    background: #fff; max-width: 22rem; width: calc(100% - 3rem);
+    padding: 2rem 1.75rem; border-radius: 1rem; text-align: center;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
+  }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  .secondary { color: #6b6963; font-size: .9rem; line-height: 1.5; margin: 0 0 1.5rem; }
+  a.button {
+    display: block; padding: .8rem 1rem; border-radius: .6rem;
+    text-decoration: none; font-weight: 600; margin-bottom: .6rem;
+  }
+  .primary { background: #2e7d32; color: #fff; }
+  .ghost { border: 1px solid currentColor; color: inherit; }
+  .muted { font-size: .78rem; opacity: .6; margin-top: 1.25rem; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Someone shared a review</h1>
+    <p class="secondary">Open it in Restaurant Finder+ to see their rating and notes.</p>
+
+    <a class="button primary" id="open" href="#">Open in the app</a>
+    <!-- Play Store link goes here once published; pointing at the repo until then. -->
+    <a class="button ghost" href="https://github.com/harmanrooprai/Restaurant-App">Get the app</a>
+
+    <p class="muted">
+      The review itself stays in the link and is never sent to this site.
+    </p>
+  </main>
+
+<script>
+  // The payload lives in the fragment, which browsers never transmit to the server, so
+  // rewriting it onto the app's scheme keeps the review entirely between sender and
+  // recipient. Nothing here decodes it - the app does that.
+  var payload = location.hash.replace(/^#/, "");
+  var open = document.getElementById("open");
+  open.href = payload ? "restaurantfinder://r#" + payload : "restaurantfinder://r";
+</script>
+</body>
+</html>
