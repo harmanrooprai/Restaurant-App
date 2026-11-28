@@ -1,10 +1,7 @@
 {
-  // Cloudflare Workers runs `wrangler deploy`, which will not guess where static files
-  // live - without this it fails with "Could not detect a directory containing static
-  // files". `web/` holds the shared-review landing page and nothing else.
-  "name": "restaurantfinder",
-  "compatibility_date": "2025-09-01",
-  "assets": {
-    "directory": "./web"
-  }
+  // Pages reads this and expects `pages_build_output_dir`; the Workers-style
+  // `assets.directory` made it log "configuration file was found but it does not appear
+  // to be valid" on every deploy, even though the dashboard setting carried it through.
+  "name": "restaurant-app-562",
+  "pages_build_output_dir": "./web"
 }

@@ -44,7 +44,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="restaurantfinder.pages.dev"
+                    android:host="restaurant-app-562.pages.dev"
                     android:pathPrefix="/r" />
             </intent-filter>
         </activity>

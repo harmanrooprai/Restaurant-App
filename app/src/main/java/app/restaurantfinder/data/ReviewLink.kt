@@ -36,7 +36,7 @@ object ReviewLink {
      * Where the web fallback lives. A single constant so pointing it at a deployed host is
      * a one-line change - the app works through the custom scheme until then.
      */
-    const val WEB_LINK_PREFIX = "https://restaurantfinder.pages.dev/r#"
+    const val WEB_LINK_PREFIX = "https://restaurant-app-562.pages.dev/r#"
 
     /**
      * Past this the link becomes unwieldy to paste and some apps truncate it, so the
