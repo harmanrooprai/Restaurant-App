@@ -1,5 +1,8 @@
 package app.restaurantfinder.ui.screens
 
+import android.content.Context
+import android.content.Intent
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,9 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,9 +39,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.restaurantfinder.data.Collection
+import app.restaurantfinder.data.Restaurant
+import app.restaurantfinder.data.RestaurantRepository
+import app.restaurantfinder.data.ReviewLink
 import app.restaurantfinder.ui.RestaurantViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,6 +66,7 @@ fun RestaurantDetailScreen(
     val memberCollections by memberFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     var showNewCollectionDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     var noteText by remember { mutableStateOf("") }
     LaunchedEffect(restaurant?.id) {
@@ -73,6 +85,13 @@ fun RestaurantDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    restaurant?.let { current ->
+                        IconButton(onClick = { context.shareReview(current) }) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share this review")
+                        }
                     }
                 }
             )
@@ -139,6 +158,14 @@ fun RestaurantDetailScreen(
                     onCheckedChange = { viewModel.toggleVisited(current) }
                 )
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
+
+            Text("Your rating", style = MaterialTheme.typography.titleSmall)
+            RatingRow(
+                rating = current.rating,
+                onRate = { viewModel.setRating(current, it) }
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
@@ -247,4 +274,48 @@ private fun NewCollectionDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+/**
+ * Five tappable stars. Tapping the current rating clears it, since there is otherwise no
+ * way back to "unrated" once a star has been pressed.
+ */
+@Composable
+private fun RatingRow(
+    rating: Int,
+    onRate: (Int) -> Unit
+) {
+    Row(modifier = Modifier.padding(top = 4.dp)) {
+        (1..RestaurantRepository.MAX_RATING).forEach { star ->
+            IconButton(
+                onClick = { onRate(star) },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = if (star <= rating) {
+                        Icons.Filled.Star
+                    } else {
+                        Icons.Filled.StarBorder
+                    },
+                    contentDescription = "Rate $star out of ${RestaurantRepository.MAX_RATING}",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Hands the review to the Android share sheet.
+ *
+ * Plain text rather than a bare URL, so the message is readable even to someone without
+ * the app - the link is an extra, not the whole payload.
+ */
+private fun Context.shareReview(restaurant: Restaurant) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, restaurant.name)
+        putExtra(Intent.EXTRA_TEXT, ReviewLink.shareText(restaurant))
+    }
+    startActivity(Intent.createChooser(intent, "Share review"))
 }

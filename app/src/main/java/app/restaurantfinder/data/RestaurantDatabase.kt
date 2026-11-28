@@ -54,9 +54,19 @@ internal val MIGRATION_4_5_SQL = listOf(
  * gives compile-time checked SQL, and returns Flow so the UI updates automatically when
  * the underlying rows change - no manual cursor handling or listener wiring.
  */
+
+/**
+ * Statements for v5 -> v6: the star rating that turns a note into a review.
+ *
+ * Additive, so existing rows keep their favourites, notes and collections and simply
+ * arrive unrated.
+ */
+internal val MIGRATION_5_6_SQL = listOf(
+    "ALTER TABLE restaurants ADD COLUMN rating INTEGER NOT NULL DEFAULT 0"
+)
 @Database(
     entities = [Restaurant::class, Collection::class, RestaurantCollectionCrossRef::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class RestaurantDatabase : RoomDatabase() {
@@ -115,6 +125,12 @@ abstract class RestaurantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_5_6_SQL.forEach(db::execSQL)
+            }
+        }
+
         fun getInstance(context: Context): RestaurantDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -122,7 +138,7 @@ abstract class RestaurantDatabase : RoomDatabase() {
                     RestaurantDatabase::class.java,
                     "restaurant_finder.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

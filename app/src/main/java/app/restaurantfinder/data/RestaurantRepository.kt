@@ -231,6 +231,10 @@ class RestaurantRepository(
         dao.update(restaurant.copy(personalNote = note))
     }
 
+    suspend fun setRating(restaurant: Restaurant, rating: Int) {
+        dao.update(restaurant.copy(rating = rating.coerceIn(0, MAX_RATING)))
+    }
+
     fun hasLocationPermission(): Boolean = locationProvider.hasPermission()
 
     /**
@@ -520,6 +524,8 @@ class RestaurantRepository(
         // Filtering by name keeps the result set tiny, so a radius this wide stays
         // affordable. Measured: 4 results / 1.7 KB across 50 km.
         const val NAME_SEARCH_RADIUS_METERS = 50_000
+
+        const val MAX_RATING = 5
 
         private const val MIN_REFRESH_INTERVAL_MS = 60_000L
         private const val MIN_MOVE_METERS = 250f

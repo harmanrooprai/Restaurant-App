@@ -77,6 +77,9 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
     testImplementation(libs.sqlite.jdbc)
+    // android.jar stubs org.json in unit tests, so every JSONObject call would throw
+    // "not mocked". This puts a real implementation on the test classpath.
+    testImplementation(libs.json.jvm)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.espresso.core)
 }

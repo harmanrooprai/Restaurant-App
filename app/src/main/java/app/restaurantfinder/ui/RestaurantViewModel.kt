@@ -534,6 +534,12 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         viewModelScope.launch { repository.updateNote(restaurant, note) }
     }
 
+    /** Tapping the already-selected star clears the rating, so it can be undone. */
+    fun setRating(restaurant: Restaurant, rating: Int) {
+        val next = if (restaurant.rating == rating) 0 else rating
+        viewModelScope.launch { repository.setRating(restaurant, next) }
+    }
+
     /**
      * Returns a cold Flow rather than a StateFlow: the detail screen calls this during
      * composition, and stateIn() would start a fresh coroutine in viewModelScope on every

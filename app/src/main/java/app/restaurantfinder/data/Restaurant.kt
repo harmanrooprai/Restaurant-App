@@ -26,6 +26,9 @@ data class Restaurant(
     val isFavorite: Boolean = false,
     val isVisited: Boolean = false,
     val personalNote: String = "",
+    // 0 means unrated. An Int rather than a nullable column keeps the migration simple and
+    // avoids null handling at every read site.
+    val rating: Int = 0,
     // Set once a reverse-geocode lookup has come back empty, so a spot with genuinely no
     // nearby addressable feature isn't looked up again every time it's opened.
     val addressLookupFailed: Boolean = false,
