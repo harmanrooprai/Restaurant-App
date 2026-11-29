@@ -103,11 +103,13 @@ free-text box. That is defensible and costs nothing but a longer listing.
 
 ## Things to have ready for the same section
 
-- **Privacy policy URL** — `https://restaurant-app-562.pages.dev/privacy/`, which must be
-  live before you submit. It currently returns 404. The Pages project *is* Git-connected to
-  `main`, but it has stopped producing deployments — the only one that exists is from commit
-  `4e875b8`. See §9.1 of `RELEASE-REVIEW.md` for what to do; confirm the URL returns 200
-  before entering it here.
+- **Privacy policy URL** — `https://restaurant-app-562.pages.dev/privacy/`. **Live and
+  verified serving 200**, so this is ready to enter.
+
+  One caveat for later: it is live because of a manual `wrangler pages deploy`. The Pages
+  project is Git-connected to `main` but has stopped deploying on push, so any future change
+  to `web/` needs that command run again — including the `assetlinks.json` that App Links
+  will require. See §9.1 of `RELEASE-REVIEW.md`.
 - **Location permission disclosure** — Play also expects an in-app disclosure before the
   system prompt. That now exists (`LocationDisclosureDialog` in `RestaurantListScreen.kt`),
   and a reviewer may look for it, so mention where it appears if asked.
