@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restaurant Finder+</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #faf9f7; color: #1b1b1b;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #14130f; color: #f2f1ee; }
+    .card { background: #1f1e1a !important; }
+    .secondary { color: #a8a6a0 !important; }
+    a { color: #7cc47f !important; }
+  }
+  .card {
+    background: #fff; max-width: 26rem; width: calc(100% - 3rem);
+    padding: 2.25rem 2rem; border-radius: 1rem;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
+  }
+  h1 { font-size: 1.35rem; margin: 0 0 .5rem; }
+  p { line-height: 1.6; margin: 0 0 1rem; }
+  .secondary { color: #6b6963; font-size: .95rem; }
+  a { color: #2e7d32; }
+  .links { font-size: .9rem; margin: 1.5rem 0 0; }
+  .muted { font-size: .78rem; opacity: .6; margin: 1.75rem 0 0; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Restaurant Finder+</h1>
+    <p class="secondary">
+      An Android app for finding places to eat, and keeping your own notes, ratings and
+      lists about them. Built on OpenStreetMap, with no account and no tracking.
+    </p>
+
+    <p class="secondary">
+      This site exists to host shared review links and the privacy policy. Shared reviews
+      open in the app; the review itself travels in the link and is never sent to this
+      site.
+    </p>
+
+    <p class="links">
+      <a href="/privacy/">Privacy policy</a> &nbsp;·&nbsp;
+      <a href="https://github.com/harmanrooprai/Restaurant-App">Source code</a>
+    </p>
+
+    <p class="muted">
+      Map data © OpenStreetMap contributors, available under the
+      <a href="https://www.openstreetmap.org/copyright">Open Database License</a>.
+    </p>
+  </main>
+</body>
+</html>
