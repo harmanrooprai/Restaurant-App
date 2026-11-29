@@ -251,6 +251,11 @@ fun RestaurantDetailScreen(
                 placeholder = { Text("Add a note about this place…") },
                 minLines = 3
             )
+
+            // This screen's name, address and cuisine are all OpenStreetMap data, so the
+            // same credit is owed here as on the map.
+            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
+            OsmAttribution()
         }
     }
 }

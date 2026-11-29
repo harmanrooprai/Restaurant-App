@@ -425,6 +425,11 @@ fun RestaurantListScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            // Outside the tab switch, so one line credits both the map tiles and the
+            // venue data whichever tab is showing. Required by the ODbL; the app had no
+            // attribution anywhere a user could see.
+            OsmAttribution()
         }
     }
 }
