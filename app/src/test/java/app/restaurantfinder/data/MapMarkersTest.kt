@@ -87,6 +87,38 @@ class MapMarkersTest {
     }
 
     @Test
+    fun `an unlocated venue is not drawn`() {
+        // A venue imported from a shared link that no lookup could place has no
+        // coordinates. It used to be stored at 0,0 and drawn as a pin in the Gulf of
+        // Guinea, because everything is drawn when there are fewer than the limit.
+        val venues = spread(3) + venue(99, 0.0, 0.0).copy(hasLocation = false)
+        val markers = MapMarkers.nearestTo(origin, venues, limit = 300)
+
+        assertEquals(listOf(1L, 2L, 3L), markers.visible.map { it.id })
+    }
+
+    @Test
+    fun `an unlocated venue is not counted as hidden`() {
+        // total means "venues this map could show", so the UI does not report a venue as
+        // hidden when it simply has nowhere to be drawn.
+        val venues = spread(3) + venue(99, 0.0, 0.0).copy(hasLocation = false)
+        val markers = MapMarkers.nearestTo(origin, venues, limit = 300)
+
+        assertEquals(3, markers.total)
+        assertFalse(markers.isCapped)
+    }
+
+    @Test
+    fun `the cap counts only locatable venues`() {
+        val venues = spread(500) + venue(9999, 0.0, 0.0).copy(hasLocation = false)
+        val markers = MapMarkers.nearestTo(origin, venues, limit = 300)
+
+        assertEquals(300, markers.visible.size)
+        assertEquals(500, markers.total)
+        assertTrue(markers.isCapped)
+    }
+
+    @Test
     fun `an empty list is not capped`() {
         val markers = MapMarkers.nearestTo(origin, emptyList(), limit = 300)
 

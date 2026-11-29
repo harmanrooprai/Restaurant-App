@@ -88,6 +88,33 @@ internal val MIGRATION_6_7_SQL = listOf(
     "CREATE UNIQUE INDEX IF NOT EXISTS index_friend_reviews_restaurantId_reviewerName " +
         "ON friend_reviews(restaurantId, reviewerName)"
 )
+/**
+ * Statements for v7 -> v8: two new columns, and two repairs to data the old code wrote.
+ *
+ * The repairs are the point of this migration, not an afterthought - without them the
+ * fixes shipped alongside it do nothing for anyone who already has the app installed.
+ *
+ * - `hasLocation` replaces the 0,0 placeholder that `importVenue` used to write for a
+ *   shared venue it could not fetch. 0,0 is a real coordinate in the Gulf of Guinea, and
+ *   MapMarkers draws every venue when there are fewer than 300, so those rows appeared as
+ *   pins in the Atlantic and reported distances of several thousand kilometres.
+ * - `osmType` records node/way/relation. Node and way ids are numbered separately, so an
+ *   id alone does not identify an element; without this, re-sharing an imported venue
+ *   loses the element type again.
+ * - `addressLookupFailed` is cleared for every row. The flag was set by any exception
+ *   during reverse geocoding, including a dropped connection or a rate-limit response,
+ *   and nothing ever reset it - so a single transient failure hid a venue's address
+ *   permanently. The lookup no longer latches on an exception, but that only helps future
+ *   lookups; the rows already flagged need releasing. Same reasoning as MIGRATION_3_4's
+ *   retirement of the "Address not listed" sentinel.
+ */
+internal val MIGRATION_7_8_SQL = listOf(
+    "ALTER TABLE restaurants ADD COLUMN hasLocation INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE restaurants ADD COLUMN osmType TEXT NOT NULL DEFAULT ''",
+    "UPDATE restaurants SET hasLocation = 0 WHERE latitude = 0.0 AND longitude = 0.0",
+    "UPDATE restaurants SET addressLookupFailed = 0"
+)
+
 @Database(
     entities = [
         Restaurant::class,
@@ -95,7 +122,7 @@ internal val MIGRATION_6_7_SQL = listOf(
         RestaurantCollectionCrossRef::class,
         FriendReview::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class RestaurantDatabase : RoomDatabase() {
@@ -166,6 +193,12 @@ abstract class RestaurantDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_7_8_SQL.forEach(db::execSQL)
+            }
+        }
+
         fun getInstance(context: Context): RestaurantDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -173,7 +206,15 @@ abstract class RestaurantDatabase : RoomDatabase() {
                     RestaurantDatabase::class.java,
                     "restaurant_finder.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

@@ -37,7 +37,16 @@ data class Restaurant(
     val venueType: String = VENUE_RESTAURANT,
     // Where the row came from. Every restaurant is fetched from OpenStreetMap now that
     // the seeded development data has been removed.
-    val sourceType: String = SOURCE_OSM
+    val sourceType: String = SOURCE_OSM,
+    // False only for a venue imported from a shared link that no lookup could place, and
+    // whose link carried no coordinates either. An explicit column rather than treating
+    // 0,0 as a sentinel: that is exactly the pattern MIGRATION_3_4 retired for addresses,
+    // and 0,0 is a real coordinate in the Gulf of Guinea, so the map drew a pin there.
+    val hasLocation: Boolean = true,
+    // The OSM element kind - node, way or relation. Node and way ids come from separate
+    // spaces, so the id alone does not identify an element; kept so a shared link can say
+    // which one to fetch instead of guessing.
+    val osmType: String = ""
 ) {
     companion object {
         const val SOURCE_OSM = "osm"

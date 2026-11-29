@@ -68,17 +68,24 @@ data class MapMarkers(
             venues: List<Restaurant>,
             limit: Int = LIMIT
         ): MapMarkers {
-            if (venues.size <= limit) return MapMarkers(venues, venues.size)
+            // Dropped before anything is counted, so `total` means "venues this map
+            // could show" and isCapped doesn't claim a venue is hidden when it simply
+            // has nowhere to be drawn. A venue imported from a shared link that no
+            // lookup could place used to be stored at 0,0 and drawn as a pin in the
+            // Gulf of Guinea, because everything is drawn when there are fewer than
+            // LIMIT of them.
+            val locatable = venues.filter { it.hasLocation }
+            if (locatable.size <= limit) return MapMarkers(locatable, locatable.size)
 
             // With nowhere to measure from, any subset is as good as another.
             val ordered = if (centre == null) {
-                venues
+                locatable
             } else {
-                venues.sortedBy {
+                locatable.sortedBy {
                     GeoUtils.distanceMeters(centre, it.latitude, it.longitude)
                 }
             }
-            return MapMarkers(ordered.take(limit), venues.size)
+            return MapMarkers(ordered.take(limit), locatable.size)
         }
     }
 }

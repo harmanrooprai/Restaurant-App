@@ -7,37 +7,72 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * The main list query, as a constant so the exact same SQL can be executed against a
+ * plain SQLite database in a unit test.
+ *
+ * Worth the indirection because this is the one query whose behaviour the user sees
+ * directly, it now carries eight independent predicates, and there is no other way to
+ * test it here: the project has no Room, DAO or instrumentation tests, so inlined SQL
+ * would ship unverified.
+ *
+ * Empty-string / zero / false params mean "don't filter on this field" - that is what
+ * lets one query serve the search bar, the favorite and visited chips, and the cuisine,
+ * type, collection, rating and reviewer filters together, in any combination.
+ *
+ * The two friend-review predicates use a non-correlated `IN (SELECT ...)` rather than a
+ * correlated `EXISTS`, so SQLite evaluates the subquery once rather than per restaurant
+ * row - and a 5 km search can return a few thousand of those. Neither needs an index on
+ * friend_reviews: the unique (restaurantId, reviewerName) index already covers both
+ * subqueries, and a leading-wildcard LIKE cannot seek a B-tree anyway.
+ */
+internal const val SEARCH_SQL = """
+    SELECT * FROM restaurants
+    WHERE (:query = '' OR name LIKE '%' || :query || '%' OR cuisine LIKE '%' || :query || '%')
+    AND (:favoritesOnly = 0 OR isFavorite = 1)
+    AND (:visitedOnly = 0 OR isVisited = 1)
+    AND (:cuisine = '' OR cuisine = :cuisine)
+    AND (:venueType = '' OR venueType = :venueType)
+    AND (
+        :collectionId = 0
+        OR EXISTS (
+            SELECT 1 FROM restaurant_collection rc
+            WHERE rc.restaurantId = restaurants.id AND rc.collectionId = :collectionId
+        )
+    )
+    AND (
+        :minRating = 0
+        OR rating >= :minRating
+        OR restaurants.id IN (
+            SELECT restaurantId FROM friend_reviews WHERE rating >= :minRating
+        )
+    )
+    AND (
+        :reviewer = ''
+        OR restaurants.id IN (
+            SELECT restaurantId FROM friend_reviews
+            WHERE reviewerName LIKE '%' || :reviewer || '%'
+        )
+    )
+    ORDER BY name ASC
+"""
+
 @Dao
 interface RestaurantDao {
 
-    // Empty-string / zero / false params mean "don't filter on this field" - lets one
-    // query serve the search bar, the favorite/visited chips, and the cuisine, type and
-    // collection filters together, in any combination.
-    @Query(
-        """
-        SELECT * FROM restaurants
-        WHERE (:query = '' OR name LIKE '%' || :query || '%' OR cuisine LIKE '%' || :query || '%')
-        AND (:favoritesOnly = 0 OR isFavorite = 1)
-        AND (:visitedOnly = 0 OR isVisited = 1)
-        AND (:cuisine = '' OR cuisine = :cuisine)
-        AND (:venueType = '' OR venueType = :venueType)
-        AND (
-            :collectionId = 0
-            OR EXISTS (
-                SELECT 1 FROM restaurant_collection rc
-                WHERE rc.restaurantId = restaurants.id AND rc.collectionId = :collectionId
-            )
-        )
-        ORDER BY name ASC
-        """
-    )
+    @Query(SEARCH_SQL)
     fun search(
         query: String = "",
         favoritesOnly: Boolean = false,
         visitedOnly: Boolean = false,
         cuisine: String = "",
         venueType: String = "",
-        collectionId: Long = 0
+        collectionId: Long = 0,
+        // Appended rather than inserted: the repository calls this positionally, and
+        // reviewer next to cuisine would have bound a filter to the wrong column while
+        // compiling perfectly happily.
+        minRating: Int = 0,
+        reviewer: String = ""
     ): Flow<List<Restaurant>>
 
     @Query("SELECT * FROM restaurants WHERE id = :id")
@@ -91,6 +126,27 @@ interface RestaurantDao {
     @Update
     suspend fun update(restaurant: Restaurant)
 
+    /**
+     * Writes the outcome of an address lookup and nothing else.
+     *
+     * Deliberately not `@Update`, which writes every column of whatever object it is
+     * handed. A lookup waits up to 1.1 s on the Nominatim throttle and then on the
+     * network, all while the detail screen is live - so a whole-row write would silently
+     * revert a favorite toggled, a note typed or a rating set during that window. With a
+     * Retry button on that screen, the user is being invited into exactly that window.
+     */
+    @Query("UPDATE restaurants SET address = :address, addressLookupFailed = :failed WHERE id = :id")
+    suspend fun setAddress(id: Long, address: String, failed: Boolean)
+
+    /**
+     * Releases a row for another address lookup.
+     *
+     * Separate from [setAddress] so a retry is one statement rather than a read-modify-
+     * write of the whole row, for the same reason.
+     */
+    @Query("UPDATE restaurants SET addressLookupFailed = 0 WHERE id = :id")
+    suspend fun clearAddressLookupFailure(id: Long)
+
     @Query("SELECT osmId FROM restaurants WHERE osmId IN (:osmIds)")
     suspend fun existingOsmIds(osmIds: List<Long>): List<Long>
 
@@ -100,15 +156,28 @@ interface RestaurantDao {
      * A plain REPLACE insert would delete the existing row and write a new one, silently
      * destroying the user's favorite/visited/note values for any place they'd already
      * saved. Updating named columns leaves those untouched.
+     *
+     * The address is only overwritten when the incoming one is non-empty. Most OSM venues
+     * carry no `addr:*` tags, so a refresh brings back a blank address for them - and
+     * writing it blindly wiped any address that reverse geocoding had filled in, every
+     * time the user searched that neighbourhood again. The stored value is at least as
+     * good as a blank, whatever its provenance.
+     *
+     * `hasLocation` is set because arriving here at all means OSM just supplied real
+     * coordinates. Without it, a venue imported from a shared link that no lookup could
+     * place would keep `hasLocation = 0` even after a later search found it, and would
+     * stay off the map and out of distance sort forever while holding good coordinates.
      */
     @Query(
         """
         UPDATE restaurants
         SET name = :name,
             cuisine = :cuisine,
-            address = :address,
+            address = CASE WHEN :address <> '' THEN :address ELSE address END,
             latitude = :latitude,
-            longitude = :longitude
+            longitude = :longitude,
+            hasLocation = 1,
+            osmType = CASE WHEN :osmType <> '' THEN :osmType ELSE osmType END
         WHERE osmId = :osmId
         """
     )
@@ -118,7 +187,8 @@ interface RestaurantDao {
         cuisine: String,
         address: String,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        osmType: String
     )
 
     // --- collection management -----------------------------------------------------
