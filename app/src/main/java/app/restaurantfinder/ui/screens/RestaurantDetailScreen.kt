@@ -1,10 +1,16 @@
 package app.restaurantfinder.ui.screens
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -16,6 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StarBorder
@@ -27,9 +38,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -46,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.restaurantfinder.data.Collection
+import app.restaurantfinder.data.MapsLink
 import app.restaurantfinder.data.FriendReview
 import app.restaurantfinder.data.UserProfile
 import app.restaurantfinder.data.Restaurant
@@ -58,6 +70,12 @@ import app.restaurantfinder.ui.RestaurantViewModel
 fun RestaurantDetailScreen(
     viewModel: RestaurantViewModel,
     restaurantId: Long,
+    /**
+     * Whose review brought us here, when the screen was opened from a shared link. Their
+     * entry is called out, so an arriving review is visible instead of sitting anonymously
+     * in a list of them.
+     */
+    highlightReviewer: String? = null,
     onBack: () -> Unit
 ) {
     // remember(id) so recomposition reuses the same Flow instead of rebuilding a query.
@@ -151,43 +169,43 @@ fun RestaurantDetailScreen(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
+                // Scrollable because the content outgrew the screen: friends' reviews
+                // already ran off the bottom before the Maps button was added.
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
             Text(current.cuisine, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = current.address.ifBlank {
-                    if (resolvingAddressFor == current.id) {
-                        "Looking up address…"
-                    } else {
-                        "Address not listed"
-                    }
-                },
-                style = MaterialTheme.typography.bodyMedium
+
+            AddressRow(
+                restaurant = current,
+                resolving = resolvingAddressFor == current.id,
+                onRetry = { viewModel.retryAddressLookup(current) },
+                onSearchOsm = { viewModel.searchByName(current.name) }
             )
+
+            MapsButton(restaurant = current)
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Favorite", style = MaterialTheme.typography.bodyLarge)
-                Switch(
+                StatusToggle(
+                    label = "Favorite",
                     checked = current.isFavorite,
-                    onCheckedChange = { viewModel.toggleFavorite(current) }
+                    onIcon = Icons.Filled.Favorite,
+                    offIcon = Icons.Filled.FavoriteBorder,
+                    onToggle = { viewModel.toggleFavorite(current) },
+                    modifier = Modifier.weight(1f)
                 )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Visited", style = MaterialTheme.typography.bodyLarge)
-                Switch(
+                StatusToggle(
+                    label = "Visited",
                     checked = current.isVisited,
-                    onCheckedChange = { viewModel.toggleVisited(current) }
+                    onIcon = Icons.Filled.Visibility,
+                    offIcon = Icons.Filled.VisibilityOff,
+                    onToggle = { viewModel.toggleVisited(current) },
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -214,6 +232,7 @@ fun RestaurantDetailScreen(
 
             FriendReviewsSection(
                 reviews = friendReviews,
+                highlightReviewer = highlightReviewer,
                 onDelete = viewModel::deleteFriendReview
             )
 
@@ -360,6 +379,23 @@ private fun Context.shareReview(restaurant: Restaurant, sender: String) {
 }
 
 /**
+ * Opens a URL in whatever handles it.
+ *
+ * No `<queries>` manifest entry and no resolveActivity check. Package-visibility
+ * filtering applies to PackageManager queries, not to dispatching an implicit intent, so
+ * asking first would return nothing even when a handler exists and would hide the button
+ * on exactly the devices where it works. Catching the failure instead is both simpler and
+ * correct - a device with no browser and no maps app is the only case that reaches it.
+ */
+private fun Context.openUrl(url: String) {
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(this, "No app available to open maps", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/**
  * Reviews other people have shared with you for this place.
  *
  * Kept visually distinct from your own rating above: these are opinions you received, and
@@ -368,6 +404,7 @@ private fun Context.shareReview(restaurant: Restaurant, sender: String) {
 @Composable
 private fun FriendReviewsSection(
     reviews: List<FriendReview>,
+    highlightReviewer: String?,
     onDelete: (Long) -> Unit
 ) {
     Text("Friends' reviews", style = MaterialTheme.typography.titleSmall)
@@ -382,6 +419,9 @@ private fun FriendReviewsSection(
     }
 
     reviews.forEach { review ->
+        val isNew = highlightReviewer != null &&
+            review.reviewerName.equals(highlightReviewer, ignoreCase = true)
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -390,12 +430,27 @@ private fun FriendReviewsSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = review.reviewerName + "  " + starsFor(review.rating),
+                    text = review.reviewerName + "  " + ReviewLink.stars(review.rating),
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    color = if (isNew) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
                 )
                 if (review.note.isNotBlank()) {
                     Text(review.note, style = MaterialTheme.typography.bodyMedium)
+                }
+                // Says which of several reviews is the one that just arrived, which the
+                // list order alone does not: it is sorted by arrival, but re-opening an
+                // older link moves that one back to the top too.
+                if (isNew) {
+                    Text(
+                        text = "Just added from their link",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
             IconButton(onClick = { onDelete(review.id) }) {
@@ -408,12 +463,96 @@ private fun FriendReviewsSection(
     }
 }
 
-private fun starsFor(rating: Int): String =
-    if (rating <= 0) {
-        ""
-    } else {
-        "★".repeat(rating) + "☆".repeat(RestaurantRepository.MAX_RATING - rating)
+/**
+ * The address, and what to do when there isn't one.
+ *
+ * Three outcomes rather than two, because they need different offers. A blank address on
+ * a located venue can be looked up again; a venue no lookup could place has no
+ * coordinates to look up, so offering Retry there would be offering something that cannot
+ * work, and the useful action is to go searching OSM for the name instead.
+ */
+@Composable
+private fun AddressRow(
+    restaurant: Restaurant,
+    resolving: Boolean,
+    onRetry: () -> Unit,
+    onSearchOsm: () -> Unit
+) {
+    if (restaurant.address.isNotBlank()) {
+        Text(restaurant.address, style = MaterialTheme.typography.bodyMedium)
+        return
     }
+
+    if (resolving) {
+        Text("Looking up address…", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+
+    if (!restaurant.hasLocation) {
+        Text(
+            text = "Not found on OpenStreetMap yet",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        TextButton(onClick = onSearchOsm, contentPadding = PaddingValues(0.dp)) {
+            Text("Search OpenStreetMap for this name")
+        }
+        return
+    }
+
+    Text("Address not listed", style = MaterialTheme.typography.bodyMedium)
+    TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) {
+        Text("Look up address")
+    }
+}
+
+/**
+ * Hands the place to Google Maps.
+ *
+ * Hidden rather than disabled when there is nothing to hand over, which only happens for
+ * a venue imported from a link that carried no coordinates and whose lookups all failed.
+ */
+@Composable
+private fun MapsButton(restaurant: Restaurant) {
+    val context = LocalContext.current
+    val url = MapsLink.urlFor(restaurant) ?: return
+
+    OutlinedButton(
+        onClick = { context.openUrl(url) },
+        modifier = Modifier.padding(top = 12.dp)
+    ) {
+        Icon(
+            Icons.Filled.Place,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Text("Open in Google Maps", modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+/** Favorite and visited as icon toggles, so their state reads at a glance. */
+@Composable
+private fun StatusToggle(
+    label: String,
+    checked: Boolean,
+    onIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    offIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FilterChip(
+        selected = checked,
+        onClick = onToggle,
+        modifier = modifier,
+        label = { Text(label) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (checked) onIcon else offIcon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    )
+}
 
 /** Asked once, before the first share, so reviews arrive with a name on them. */
 @Composable
