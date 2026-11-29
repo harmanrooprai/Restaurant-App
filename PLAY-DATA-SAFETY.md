@@ -104,8 +104,10 @@ free-text box. That is defensible and costs nothing but a longer listing.
 ## Things to have ready for the same section
 
 - **Privacy policy URL** — `https://restaurant-app-562.pages.dev/privacy/`, which must be
-  live before you submit. If Cloudflare Pages is connected to the GitHub repository, it
-  deploys on push; otherwise deploy `web/` manually.
+  live before you submit. Checked after pushing: Cloudflare Pages is **not** connected to
+  this repository, so pushing does not publish it and both `/` and `/privacy/` still return
+  404. Deploy `web/` with `npx wrangler pages deploy ./web` or through the dashboard, then
+  confirm the URL returns 200.
 - **Location permission disclosure** — Play also expects an in-app disclosure before the
   system prompt. That now exists (`LocationDisclosureDialog` in `RestaurantListScreen.kt`),
   and a reviewer may look for it, so mention where it appears if asked.
