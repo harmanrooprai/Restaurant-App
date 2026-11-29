@@ -100,31 +100,55 @@ class RestaurantRepository(
      */
     suspend fun resolveAddress(restaurant: Restaurant) {
         if (restaurant.address.isNotBlank() || restaurant.addressLookupFailed) return
+        // Nothing to reverse geocode. The old code looked 0,0 up anyway, got no road back
+        // from the middle of the Gulf of Guinea, and recorded a permanent dead end.
+        if (!restaurant.hasLocation) return
 
         throttleNominatim()
 
-        val resolved = try {
-            NominatimClient.toAddress(
-                nominatimApi.reverse(
-                    latitude = restaurant.latitude,
-                    longitude = restaurant.longitude,
-                    format = "json",
-                    zoom = NominatimClient.BUILDING_ZOOM
-                )
+        val response = try {
+            nominatimApi.reverse(
+                latitude = restaurant.latitude,
+                longitude = restaurant.longitude,
+                format = "json",
+                zoom = NominatimClient.BUILDING_ZOOM
             )
         } catch (e: Exception) {
-            null
+            // A dropped connection, a timeout and a rate-limit response are not evidence
+            // that this place has no address. Returning without writing leaves the row
+            // eligible for another attempt. The old code treated every exception as a
+            // definitive "no address exists" and latched the flag for good, so one bad
+            // moment on a flaky connection hid a venue's address for the life of the
+            // install - and Nominatim's one-request-per-second cap, shared with place
+            // search, makes bad moments easy to come by.
+            return
         }
 
-        // Record the dead end either way, so somewhere with no addressable feature nearby
+        val resolved = NominatimClient.toAddress(response)
+
+        // Only an answer that came back with no road in it is a real dead end, and only
+        // that records one - so somewhere with genuinely no addressable feature nearby
         // isn't looked up again on every reopen.
-        dao.update(
-            if (resolved.isNullOrBlank()) {
-                restaurant.copy(addressLookupFailed = true)
-            } else {
-                restaurant.copy(address = resolved)
-            }
+        dao.setAddress(
+            id = restaurant.id,
+            address = resolved.orEmpty(),
+            failed = resolved.isNullOrBlank()
         )
+    }
+
+    /**
+     * Tries an address lookup again after a previous one recorded a dead end.
+     *
+     * Clearing the flag and running the lookup have to happen together: [resolveAddress]
+     * tests the flag on the object it is handed, so a stale copy would return instantly,
+     * and the detail screen triggers its lookup off the restaurant id, so changing the
+     * flag alone never re-triggers anything.
+     */
+    suspend fun retryAddress(restaurant: Restaurant) {
+        if (!restaurant.hasLocation) return
+
+        dao.clearAddressLookupFailure(restaurant.id)
+        resolveAddress(restaurant.copy(addressLookupFailed = false))
     }
 
     private suspend fun throttleNominatim() {
@@ -141,9 +165,20 @@ class RestaurantRepository(
         visitedOnly: Boolean = false,
         cuisine: String = "",
         venueType: String = "",
-        collectionId: Long = 0
+        collectionId: Long = 0,
+        minRating: Int = 0,
+        reviewer: String = ""
     ): Flow<List<Restaurant>> =
-        dao.search(query, favoritesOnly, visitedOnly, cuisine, venueType, collectionId)
+        dao.search(
+            query = query,
+            favoritesOnly = favoritesOnly,
+            visitedOnly = visitedOnly,
+            cuisine = cuisine,
+            venueType = venueType,
+            collectionId = collectionId,
+            minRating = minRating,
+            reviewer = reviewer
+        )
 
     fun getById(id: Long): Flow<Restaurant?> = dao.getById(id)
 
@@ -227,53 +262,162 @@ class RestaurantRepository(
 
     suspend fun deleteFriendReview(id: Long) = dao.deleteFriendReview(id)
 
-    /**
-     * Saves a review that arrived by link, returning the restaurant's local id so the UI
-     * can open it.
-     *
-     * The venue may be one the user has never searched for, so it is fetched from OSM by
-     * id when absent. The shared name is used as a placeholder if even that fails -
-     * better to keep the friend's opinion attached to a sparse row than to discard it
-     * because the network was down.
-     */
-    suspend fun saveSharedReview(shared: SharedReview): Long? {
-        val existing = dao.findByOsmId(shared.osmId)
-        val restaurantId = existing?.id ?: importVenue(shared) ?: return null
+    /** How finding a shared venue turned out, so the dialog can say something true. */
+    sealed interface SharedVenueResult {
+        /** The venue is in the database and the review is attached to it. */
+        data class Saved(val restaurantId: Long, val located: Boolean) : SharedVenueResult
 
+        /** Every lookup failed. [reason] is already phrased for a person to read. */
+        data class Failed(val reason: String) : SharedVenueResult
+    }
+
+    /**
+     * Saves a review that arrived by link, finding the venue first if it isn't known.
+     *
+     * [allowUnlocated] is what the dialog's "Save it anyway" passes: it keeps the
+     * friend's opinion on a sparse row built from the link rather than discarding the
+     * review because the network was down. Left false, a total lookup failure reports
+     * back instead of quietly storing a placeholder, so the user gets to decide.
+     */
+    suspend fun saveSharedReview(
+        shared: SharedReview,
+        allowUnlocated: Boolean = false
+    ): SharedVenueResult {
+        val resolved = findSharedVenue(shared, allowUnlocated)
+        if (resolved is SharedVenueResult.Failed) return resolved
+
+        val saved = resolved as SharedVenueResult.Saved
         dao.upsertFriendReview(
             FriendReview(
-                restaurantId = restaurantId,
+                restaurantId = saved.restaurantId,
                 reviewerName = shared.sender,
                 rating = shared.rating,
                 note = shared.note
             )
         )
-        return restaurantId
+        return saved
     }
 
-    private suspend fun importVenue(shared: SharedReview): Long? {
-        val fetched = try {
-            OsmMapper.toRestaurants(
-                api.query(OverpassClient.queryBody(OverpassQueries.venueById(shared.osmId)))
-            ).firstOrNull()
-        } catch (e: Exception) {
-            null
+    /**
+     * Gets a shared venue into the database, escalating until something works.
+     *
+     * The venue may be one the recipient has never searched for - a different city, or
+     * simply outside whatever radius they last used - so "not in the database" says
+     * nothing about whether it exists. Each step costs more than the last, so each only
+     * runs if the cheaper ones came up empty:
+     *
+     *  1. Already stored. Free, and the common case for somewhere you both know.
+     *  2. Fetched from OSM by id. One small query, and exact when the link names the
+     *     element type.
+     *  3. Searched by name within 50 km. Catches a venue whose id has changed since the
+     *     sender stored it, which happens when a mapper replaces a node with a building
+     *     way.
+     *  4. Built from the link alone, if the caller allows it.
+     */
+    private suspend fun findSharedVenue(
+        shared: SharedReview,
+        allowUnlocated: Boolean
+    ): SharedVenueResult {
+        dao.findByOsmId(shared.osmId)?.let {
+            return SharedVenueResult.Saved(it.id, it.hasLocation)
         }
 
-        val toInsert = fetched ?: Restaurant(
-            osmId = shared.osmId,
-            name = shared.name,
-            cuisine = "Unknown",
-            address = "",
-            // Unknown coordinates: the row stays searchable by name and the address
-            // lookup can fill it in later, but it is deliberately not placed on the map
-            // at a made-up location.
-            latitude = 0.0,
-            longitude = 0.0
-        )
+        var failureReason: String? = null
 
-        dao.insertAll(listOf(toInsert))
-        return dao.findByOsmId(shared.osmId)?.id
+        // 2. By id, which is what the link is for.
+        try {
+            val response = api.query(
+                OverpassClient.queryBody(
+                    OverpassQueries.venueById(shared.osmId, shared.elementType)
+                )
+            )
+            remarkFailure(response)?.let { failureReason = it.message }
+            OsmMapper.toSharedVenue(
+                response = response,
+                osmId = shared.osmId,
+                fallbackName = shared.name,
+                fallbackAddress = shared.address,
+                fallbackPoint = shared.point
+            )?.let { return store(it) }
+        } catch (e: Exception) {
+            failureReason = describeNetworkFailure(e)
+        }
+
+        // 3. By name, in case the element was renumbered. This reuses the ordinary
+        // wide-radius name search, so the venue also lands in the user's list the way any
+        // searched-for place does.
+        val byName = try {
+            searchByName(shared.name, exact = true)
+        } catch (e: Exception) {
+            RefreshResult.Failure(describeNetworkFailure(e))
+        }
+        if (byName is RefreshResult.Failure) failureReason = failureReason ?: byName.message
+        dao.findByOsmId(shared.osmId)?.let {
+            return SharedVenueResult.Saved(it.id, it.hasLocation)
+        }
+
+        // 4. Nothing found anywhere. The link itself still holds a name, often an
+        // address, and usually coordinates.
+        if (!allowUnlocated) {
+            return SharedVenueResult.Failed(
+                failureReason ?: "Couldn't find this place on OpenStreetMap."
+            )
+        }
+
+        val point = shared.point
+        return store(
+            Restaurant(
+                osmId = shared.osmId,
+                name = shared.name,
+                cuisine = OsmMapper.UNKNOWN_CUISINE,
+                address = shared.address,
+                latitude = point?.latitude ?: 0.0,
+                longitude = point?.longitude ?: 0.0,
+                // Without coordinates the row is deliberately marked unlocated rather
+                // than stored at 0,0 and left to be drawn in the Gulf of Guinea.
+                hasLocation = point != null,
+                osmType = when (shared.elementType) {
+                    ReviewLink.TYPE_NODE -> "node"
+                    ReviewLink.TYPE_WAY -> "way"
+                    ReviewLink.TYPE_RELATION -> "relation"
+                    else -> ""
+                }
+            )
+        )
+    }
+
+    /**
+     * Writes a freshly found shared venue, then fills in its address if OSM had none.
+     *
+     * insertAll/updateOsmFields rather than a whole-row update, matching [upsert]: the
+     * row may already exist from a concurrent search, and a whole-row write would discard
+     * a favorite, note or rating the user had already set on it.
+     */
+    private suspend fun store(venue: Restaurant): SharedVenueResult {
+        val stored = database.withTransaction {
+            if (dao.findByOsmId(venue.osmId ?: return@withTransaction null) != null) {
+                dao.updateOsmFields(
+                    osmId = venue.osmId,
+                    name = venue.name,
+                    cuisine = venue.cuisine,
+                    address = venue.address,
+                    latitude = venue.latitude,
+                    longitude = venue.longitude,
+                    osmType = venue.osmType
+                )
+            } else {
+                dao.insertAll(listOf(venue))
+            }
+            dao.findByOsmId(venue.osmId)
+        } ?: return SharedVenueResult.Failed("Couldn't save this place.")
+
+        // Most OSM venues carry no address tags, and the recipient should not have to
+        // open the place and wait to find that out.
+        if (stored.address.isBlank() && stored.hasLocation) {
+            resolveAddress(stored)
+        }
+
+        return SharedVenueResult.Saved(stored.id, stored.hasLocation)
     }
     suspend fun setFavorite(restaurant: Restaurant, isFavorite: Boolean) {
         dao.update(restaurant.copy(isFavorite = isFavorite))
@@ -536,7 +680,8 @@ class RestaurantRepository(
                     cuisine = restaurant.cuisine,
                     address = restaurant.address,
                     latitude = restaurant.latitude,
-                    longitude = restaurant.longitude
+                    longitude = restaurant.longitude,
+                    osmType = restaurant.osmType
                 )
             }
             dao.insertAll(toInsert)

@@ -76,6 +76,9 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
+    // runTest skips the Nominatim throttle delay virtually; runBlocking would really
+    // sleep 1.1s per lookup under test.
+    testImplementation(libs.coroutines.test)
     testImplementation(libs.sqlite.jdbc)
     // android.jar stubs org.json in unit tests, so every JSONObject call would throw
     // "not mocked". This puts a real implementation on the test classpath.
