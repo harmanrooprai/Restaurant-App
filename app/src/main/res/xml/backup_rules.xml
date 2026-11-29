@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Backup rules for Android 11 and below (android:fullBackupContent).
+
+    Backup stays enabled on purpose: favourites, notes, ratings, collections and friends'
+    reviews are exactly what someone would expect to find again on a new phone, and losing
+    them silently on a device change would be worse than the alternative. What this file
+    does is name the contents deliberately rather than taking whatever happens to be in
+    the sandbox.
+
+    Listing <include> elements makes this an allow-list: anything not named here is not
+    backed up. That is what keeps the osmdroid tile cache out - a few megabytes of public
+    map data that redownloads on demand, and which OSM's tile policy would rather was not
+    copied around in bulk. An explicit <exclude> for it would be redundant, and lint
+    rejects one as "not in an included path".
+
+    Note the limit of all this: on API 26-30 an enabled backup is also extractable over
+    `adb backup` from an unlocked device with USB debugging on. That is the accepted cost
+    of restore working. Android 12+ closed that path on its own.
+-->
+<full-backup-content>
+
+    <!-- The user's own data, and reviews friends have shared with them. -->
+    <include domain="database" path="restaurant_finder.db" />
+    <include domain="database" path="restaurant_finder.db-wal" />
+    <include domain="database" path="restaurant_finder.db-shm" />
+
+    <!-- The display name attached to reviews they share. -->
+    <include domain="sharedpref" path="profile.xml" />
+
+</full-backup-content>

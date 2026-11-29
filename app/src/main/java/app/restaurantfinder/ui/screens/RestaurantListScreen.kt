@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -135,13 +136,31 @@ fun RestaurantListScreen(
         pendingAction = null
     }
 
+    // Which action is waiting on the user reading the disclosure, before the system
+    // prompt is allowed to appear at all.
+    var disclosureFor by remember { mutableStateOf<PendingLocationAction?>(null) }
+
     fun withLocationPermission(action: PendingLocationAction, onGranted: () -> Unit) {
         if (viewModel.hasLocationPermission()) {
             onGranted()
         } else {
-            pendingAction = action
-            permissionLauncher.launch(DeviceLocationProvider.PERMISSIONS)
+            // Play policy requires the app to explain what the location is for, and that
+            // it leaves the device, *before* the system permission dialog - which says
+            // none of that. Asking first also means a refusal here costs nothing: the
+            // system prompt is never spent, so the user can change their mind later.
+            disclosureFor = action
         }
+    }
+
+    disclosureFor?.let { action ->
+        LocationDisclosureDialog(
+            onContinue = {
+                disclosureFor = null
+                pendingAction = action
+                permissionLauncher.launch(DeviceLocationProvider.PERMISSIONS)
+            },
+            onDismiss = { disclosureFor = null }
+        )
     }
 
     LaunchedEffect(refreshState) {
@@ -607,6 +626,45 @@ private fun NameSearchPrompt(
             }
         }
     }
+}
+
+/**
+ * Explains the location permission before the system asks for it.
+ *
+ * Required by Play policy, which wants the purpose and any sharing disclosed in the app
+ * itself - the system dialog says only "allow access to this device's location", which
+ * tells the user nothing about coordinates being sent to OpenStreetMap.
+ *
+ * The wording is deliberately specific about what happens, because it is checkable: the
+ * device position lives only in memory, in the repository's searchOriginState, and is
+ * never written to the database or to preferences.
+ */
+@Composable
+private fun LocationDisclosureDialog(
+    onContinue: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Use your location?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Your location is used to find places near you and to sort them by distance.")
+                Text(
+                    "To do that, your coordinates are sent to OpenStreetMap, which returns " +
+                        "the venues around you and the map tiles you see. They are not " +
+                        "saved on your device and are not linked to your name."
+                )
+                Text(
+                    "You can skip this and search for a place by name instead.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onContinue) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } }
+    )
 }
 
 @Composable

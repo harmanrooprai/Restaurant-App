@@ -1,5 +1,6 @@
 package app.restaurantfinder.data.remote
 
+import app.restaurantfinder.BuildConfig
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -28,11 +29,23 @@ object OsmHttp {
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .addInterceptor(userAgentInterceptor)
-            // BASIC rather than BODY: an Overpass response for a dense city is megabytes
-            // of JSON and logging it all would dwarf everything else in logcat.
-            .addInterceptor(HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BASIC
-            })
+            .apply {
+                // Debug builds only. Nominatim is called over GET, so its request line
+                // carries the user's data in the URL: `reverse?lat=…&lon=…` built from the
+                // device's own position, and `search?q=…` with whatever they typed. This
+                // interceptor was unconditional, which wrote both to logcat on every
+                // release install - readable by anyone with ADB access, and captured in
+                // bug reports and OEM log collection.
+                if (BuildConfig.DEBUG) {
+                    // BASIC rather than BODY: an Overpass response for a dense city is
+                    // megabytes of JSON and logging it all would dwarf everything else.
+                    addInterceptor(
+                        HttpLoggingInterceptor().apply {
+                            level = HttpLoggingInterceptor.Level.BASIC
+                        }
+                    )
+                }
+            }
             .connectTimeout(15, TimeUnit.SECONDS)
             // Generous because Overpass queues under load, but mainly because a broad
             // name search measured just over 60s against the live API - the previous 60s

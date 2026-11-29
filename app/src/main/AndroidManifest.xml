@@ -9,9 +9,15 @@
         android:name="android.hardware.location"
         android:required="false" />
 
+    <!-- Backup stays on so a new phone restores the user's notes, favourites and
+         collections, but the contents are now explicit rather than "the whole sandbox",
+         and the map tile cache is kept out. Two files because the format changed in
+         Android 12. -->
     <application
         android:name=".RestaurantFinderApp"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
