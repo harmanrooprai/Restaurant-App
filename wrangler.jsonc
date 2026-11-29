@@ -2,6 +2,13 @@
   // Pages reads this and expects `pages_build_output_dir`; the Workers-style
   // `assets.directory` made it log "configuration file was found but it does not appear
   // to be valid" on every deploy, even though the dashboard setting carried it through.
-  "name": "restaurant-app-562",
+  //
+  // `name` is the Pages *project* name, which is not the same as the domain. The project
+  // is "restaurant-app"; Cloudflare handed it the subdomain restaurant-app-562.pages.dev
+  // because the obvious one was taken. This said "restaurant-app-562", so wrangler looked
+  // for a project by that name, found none, and offered to create one - which would have
+  // been the wrong thing to accept, since a new project gets a new subdomain and every
+  // share link already sent points at the existing one.
+  "name": "restaurant-app",
   "pages_build_output_dir": "./web"
 }
