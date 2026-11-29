@@ -35,7 +35,15 @@ data class RestaurantFilterState(
     val visitedOnly: Boolean = false,
     val cuisine: String = "",
     val venueType: String = "",
-    val collectionId: Long = 0
+    val collectionId: Long = 0,
+    /**
+     * Lowest acceptable star rating, 0 meaning any. Matched against the user's own
+     * rating *or* any friend's review of the place, so "4+" answers "somewhere one of us
+     * rated highly" rather than only "somewhere I rated highly".
+     */
+    val minRating: Int = 0,
+    /** Substring of a reviewer's name; empty means every reviewer. */
+    val reviewer: String = ""
 ) {
     /** Lets the empty state distinguish "nothing matched" from "nothing saved yet". */
     val isActive: Boolean
@@ -48,7 +56,9 @@ data class RestaurantFilterState(
             visitedOnly,
             cuisine.isNotEmpty(),
             venueType.isNotEmpty(),
-            collectionId != 0L
+            collectionId != 0L,
+            minRating != 0,
+            reviewer.isNotEmpty()
         ).count { it }
 }
 
@@ -111,6 +121,31 @@ sealed interface PlaceSearchUiState {
     data object Loading : PlaceSearchUiState
     data class Results(val places: List<Place>) : PlaceSearchUiState
     data class Error(val message: String) : PlaceSearchUiState
+}
+
+/**
+ * A review that arrived by link, from the moment it is decoded to the moment its venue
+ * is open on screen.
+ *
+ * Four states rather than a nullable id, because each of them has something different to
+ * say to the user. The old code exposed only the final restaurant id, so the seconds
+ * spent looking a venue up were entirely silent, and a failure was reported through the
+ * list's snackbar long after the fact.
+ */
+sealed interface SharedReviewUiState {
+    data object Idle : SharedReviewUiState
+
+    /** Decoded and shown to the user, who has not accepted it yet. Nothing is stored. */
+    data class Offered(val shared: SharedReview) : SharedReviewUiState
+
+    /** Accepted, and the venue is being looked up. */
+    data class Finding(val shared: SharedReview) : SharedReviewUiState
+
+    /** Stored. [sender] lets the detail screen point out whose review just arrived. */
+    data class Ready(val restaurantId: Long, val sender: String) : SharedReviewUiState
+
+    /** No lookup found the venue. [shared] is kept so the user can retry or save anyway. */
+    data class Failed(val shared: SharedReview, val message: String) : SharedReviewUiState
 }
 
 /**
@@ -200,7 +235,9 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
                     visitedOnly = inputs.filter.visitedOnly,
                     cuisine = inputs.filter.cuisine,
                     venueType = inputs.filter.venueType,
-                    collectionId = inputs.filter.collectionId
+                    collectionId = inputs.filter.collectionId,
+                    minRating = inputs.filter.minRating,
+                    reviewer = inputs.filter.reviewer
                 ).map { list -> buildItems(list, inputs.sort, inputs.origin) }
             }
             // A 5 km search can return a few thousand rows; measuring and sorting them
@@ -216,7 +253,10 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
         val items = restaurants.map { restaurant ->
             RestaurantListItem(
                 restaurant = restaurant,
-                distanceMeters = origin?.let {
+                // An unlocated venue gets no distance rather than a measurement to 0,0,
+                // which read as several thousand kilometres away. Null already sorts
+                // last, so nothing else needs to change.
+                distanceMeters = origin?.takeIf { restaurant.hasLocation }?.let {
                     GeoUtils.distanceMeters(it, restaurant.latitude, restaurant.longitude)
                 }
             )
@@ -265,6 +305,14 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     fun onCollectionFilterChange(collectionId: Long) {
         filterState.update { it.copy(collectionId = collectionId) }
+    }
+
+    fun onMinRatingChange(minRating: Int) {
+        filterState.update { it.copy(minRating = minRating) }
+    }
+
+    fun onReviewerChange(reviewer: String) {
+        filterState.update { it.copy(reviewer = reviewer) }
     }
 
     fun collectionsFor(restaurantId: Long): Flow<List<Collection>> =
@@ -364,12 +412,8 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
 
     // --- friends' reviews --------------------------------------------------------------
 
-    /** Null while nothing is being imported; carries the restaurant id once one lands. */
-    private val sharedReviewTargetState = MutableStateFlow<Long?>(null)
-    val sharedReviewTarget: StateFlow<Long?> = sharedReviewTargetState.asStateFlow()
-
-    private val importingReview = MutableStateFlow(false)
-    val importing: StateFlow<Boolean> = importingReview.asStateFlow()
+    private val sharedReviewState = MutableStateFlow<SharedReviewUiState>(SharedReviewUiState.Idle)
+    val sharedReview: StateFlow<SharedReviewUiState> = sharedReviewState.asStateFlow()
 
     fun friendReviewsFor(restaurantId: Long): Flow<List<FriendReview>> =
         repository.getFriendReviewsFor(restaurantId)
@@ -379,27 +423,48 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
     }
 
     /**
-     * Handles a review arriving from a shared link: stores it and reports which
-     * restaurant to open.
+     * A review has arrived by link. Offer it, and write nothing yet.
+     *
+     * Everything worth showing - who sent it, the place, their stars, their note and
+     * usually the address - is already in the link, so the dialog appears instantly.
+     * That is the point: the lookup that follows can take seconds, and the app used to
+     * sit on the restaurant list showing no sign that anything had happened at all.
+     *
+     * Waiting for confirmation also makes redelivery harmless. Android hands the same
+     * intent back after a process death, and since nothing has been stored, the worst
+     * case is the dialog appearing a second time.
      */
-    fun importSharedReview(shared: SharedReview) {
-        viewModelScope.launch {
-            importingReview.value = true
-            val restaurantId = repository.saveSharedReview(shared)
-            importingReview.value = false
+    fun offerSharedReview(shared: SharedReview) {
+        sharedReviewState.value = SharedReviewUiState.Offered(shared)
+    }
 
-            if (restaurantId == null) {
-                refreshState.value =
-                    RefreshUiState.Error("Couldn't open that shared review. Check your connection.")
-            } else {
-                sharedReviewTargetState.value = restaurantId
+    /**
+     * The user accepted the review: find the venue, then store both.
+     *
+     * [allowUnlocated] is what "Save it anyway" passes - keep the friend's opinion on
+     * whatever the link itself carried, after every lookup has failed.
+     */
+    fun acceptSharedReview(shared: SharedReview, allowUnlocated: Boolean = false) {
+        if (sharedReviewState.value is SharedReviewUiState.Finding) return
+
+        viewModelScope.launch {
+            sharedReviewState.value = SharedReviewUiState.Finding(shared)
+
+            sharedReviewState.value = when (
+                val result = repository.saveSharedReview(shared, allowUnlocated)
+            ) {
+                is RestaurantRepository.SharedVenueResult.Saved ->
+                    SharedReviewUiState.Ready(result.restaurantId, shared.sender)
+
+                is RestaurantRepository.SharedVenueResult.Failed ->
+                    SharedReviewUiState.Failed(shared, result.reason)
             }
         }
     }
 
-    /** Cleared once the UI has navigated, so returning doesn't re-trigger it. */
-    fun onSharedReviewOpened() {
-        sharedReviewTargetState.value = null
+    /** The user dismissed the dialog, or the UI has finished acting on its result. */
+    fun dismissSharedReview() {
+        sharedReviewState.value = SharedReviewUiState.Idle
     }
     fun hasLocationPermission(): Boolean = repository.hasLocationPermission()
 
@@ -525,11 +590,34 @@ class RestaurantViewModel(private val repository: RestaurantRepository) : ViewMo
      */
     fun resolveAddressIfMissing(restaurant: Restaurant) {
         if (restaurant.address.isNotBlank() || restaurant.addressLookupFailed) return
+        // An unlocated venue has no coordinates to reverse geocode, so a lookup would
+        // only record a dead end against it.
+        if (!restaurant.hasLocation) return
         if (!addressLookupsAttempted.add(restaurant.id)) return
 
         viewModelScope.launch {
             resolvingAddressFor.value = restaurant.id
             repository.resolveAddress(restaurant)
+            resolvingAddressFor.value = null
+        }
+    }
+
+    /**
+     * Looks an address up again after a previous attempt recorded a dead end.
+     *
+     * The session guard has to be released as well as the stored flag: it exists to stop
+     * recomposition spending requests, and left in place it would silently swallow a
+     * retry the user deliberately asked for.
+     */
+    fun retryAddressLookup(restaurant: Restaurant) {
+        if (!restaurant.hasLocation) return
+        if (resolvingAddressFor.value == restaurant.id) return
+
+        addressLookupsAttempted.remove(restaurant.id)
+
+        viewModelScope.launch {
+            resolvingAddressFor.value = restaurant.id
+            repository.retryAddress(restaurant)
             resolvingAddressFor.value = null
         }
     }

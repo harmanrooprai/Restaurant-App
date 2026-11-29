@@ -1,6 +1,7 @@
 package app.restaurantfinder
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,6 +19,8 @@ import androidx.navigation.navArgument
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.restaurantfinder.data.ReviewLink
 import app.restaurantfinder.ui.RestaurantViewModel
+import app.restaurantfinder.ui.SharedReviewUiState
+import app.restaurantfinder.ui.screens.SharedReviewDialog
 import app.restaurantfinder.ui.screens.CollectionDetailScreen
 import app.restaurantfinder.ui.screens.CollectionsScreen
 import app.restaurantfinder.ui.screens.RestaurantDetailScreen
@@ -32,21 +35,42 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleShareLink(intent)
+        // Only on a genuinely fresh start. A rotation, a configuration change and a
+        // return from process death all hand back the same ACTION_VIEW intent, and
+        // without this guard each one re-offered the review and stacked another detail
+        // screen on the back stack. Testing savedInstanceState covers all three, which
+        // clearing the intent would not: the system keeps its own copy.
+        if (savedInstanceState == null) handleShareLink(intent)
 
         setContent {
             RestaurantFinderPlusTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val navController = rememberNavController()
 
-                    // Set once the imported review has been stored and its restaurant
-                    // resolved, which may involve fetching the venue from OSM first.
-                    val sharedTarget by viewModel.sharedReviewTarget.collectAsStateWithLifecycle()
-                    LaunchedEffect(sharedTarget) {
-                        sharedTarget?.let { id ->
-                            navController.navigate("detail/$id")
-                            viewModel.onSharedReviewOpened()
+                    val sharedReview by viewModel.sharedReview.collectAsStateWithLifecycle()
+
+                    // Driven by state rather than navigation, because a link is handled
+                    // in onCreate - before setContent runs, so before any navController
+                    // exists to navigate with.
+                    SharedReviewDialog(
+                        state = sharedReview,
+                        onAccept = { viewModel.acceptSharedReview(it) },
+                        onSaveAnyway = { viewModel.acceptSharedReview(it, allowUnlocated = true) },
+                        onDismiss = viewModel::dismissSharedReview
+                    )
+
+                    LaunchedEffect(sharedReview) {
+                        val ready = sharedReview as? SharedReviewUiState.Ready
+                            ?: return@LaunchedEffect
+
+                        navController.navigate(
+                            "detail/${ready.restaurantId}?from=${Uri.encode(ready.sender)}"
+                        ) {
+                            // Opening the same link twice shouldn't stack two copies of
+                            // the same screen.
+                            launchSingleTop = true
                         }
+                        viewModel.dismissSharedReview()
                     }
 
                     NavHost(navController = navController, startDestination = "list") {
@@ -58,13 +82,23 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable(
-                            route = "detail/{id}",
-                            arguments = listOf(navArgument("id") { type = NavType.LongType })
+                            // `from` is optional, so the three plain navigate("detail/$id")
+                            // call sites keep working unchanged.
+                            route = "detail/{id}?from={from}",
+                            arguments = listOf(
+                                navArgument("id") { type = NavType.LongType },
+                                navArgument("from") {
+                                    type = NavType.StringType
+                                    nullable = true
+                                    defaultValue = null
+                                }
+                            )
                         ) { backStackEntry ->
                             val id = backStackEntry.arguments?.getLong("id") ?: 0L
                             RestaurantDetailScreen(
                                 viewModel = viewModel,
                                 restaurantId = id,
+                                highlightReviewer = backStackEntry.arguments?.getString("from"),
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -97,7 +131,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The activity is single-instance by default, so a link arriving while open lands here. */
+    /**
+     * Where a link arriving while the app is already open lands.
+     *
+     * Reached because the manifest declares launchMode="singleTop". Without it the
+     * activity is "standard", so Android would build a *second* MainActivity - with its
+     * own ViewModel - on top of the first, and this would never run.
+     */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -117,6 +157,6 @@ class MainActivity : ComponentActivity() {
 
         val fragment = intent.data?.fragment ?: return
         val shared = ReviewLink.decode(fragment) ?: return
-        viewModel.importSharedReview(shared)
+        viewModel.offerSharedReview(shared)
     }
 }
