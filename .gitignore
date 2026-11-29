@@ -10,3 +10,13 @@
 local.properties
 /app/build
 /app/release
+.kotlin
+
+# Signing material. An upload key that reaches a public repository cannot be
+# rotated for an app already on Play without going through Google support, so
+# these patterns exist before any key does.
+*.jks
+*.keystore
+*.p12
+*.pepk
+keystore.properties
