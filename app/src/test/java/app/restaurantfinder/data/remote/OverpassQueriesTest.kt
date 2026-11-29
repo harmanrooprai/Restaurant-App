@@ -184,4 +184,51 @@ class OverpassQueriesTest {
         val ok = OverpassResponse(elements = emptyList())
         assertTrue(ok.remark == null)
     }
+
+    // --- fetching one venue by id, for a shared review link ---------------------------
+
+    @Test
+    fun `a known element type queries only that type`() {
+        // Halves the work, and removes the ambiguity of getting several venues back for
+        // one id.
+        val node = OverpassQueries.venueById(123, OverpassQueries.ELEMENT_NODE)
+        assertTrue(node, node.contains("node(id:123);"))
+        assertFalse(node, node.contains("way(id:123);"))
+        assertFalse(node, node.contains("relation(id:123);"))
+
+        val way = OverpassQueries.venueById(123, OverpassQueries.ELEMENT_WAY)
+        assertTrue(way, way.contains("way(id:123);"))
+        assertFalse(way, way.contains("node(id:123);"))
+
+        val relation = OverpassQueries.venueById(123, OverpassQueries.ELEMENT_RELATION)
+        assertTrue(relation, relation.contains("relation(id:123);"))
+        assertFalse(relation, relation.contains("node(id:123);"))
+    }
+
+    @Test
+    fun `an unknown element type queries all three`() {
+        // A link sent before the type was carried has to try everything. Relation is
+        // included because omitting it made a relation-mapped venue impossible to import
+        // at all.
+        val query = OverpassQueries.venueById(123, null)
+
+        assertTrue(query, query.contains("node(id:123);"))
+        assertTrue(query, query.contains("way(id:123);"))
+        assertTrue(query, query.contains("relation(id:123);"))
+    }
+
+    @Test
+    fun `a by-id query asks for centres and tags`() {
+        // Without `out center` a way comes back with no coordinates at all.
+        val query = OverpassQueries.venueById(123, OverpassQueries.ELEMENT_WAY)
+        assertTrue(query, query.contains("out center tags;"))
+    }
+
+    @Test
+    fun `a by-id query applies no amenity filter`() {
+        // The id was asked for explicitly; filtering it by amenity would discard a
+        // deliberately requested venue whose tagging is unusual.
+        val query = OverpassQueries.venueById(123, null)
+        assertFalse(query, query.contains("amenity"))
+    }
 }

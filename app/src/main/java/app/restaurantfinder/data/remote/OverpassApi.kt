@@ -64,18 +64,38 @@ object OverpassQueries {
      * Fetches one venue by OSM id, for resolving a shared review's restaurant when it
      * isn't already stored locally.
      *
-     * Queries node and way for the same id because OSM numbers them in separate spaces -
-     * the id alone doesn't say which it is, and the wrong one simply returns nothing.
+     * [elementType] is the single-character kind carried in a share link ("n", "w" or
+     * "r"). When it is known, only that clause is emitted - which both halves the work
+     * and removes a real hazard: OSM numbers nodes, ways and relations in separate
+     * spaces, so querying all three for one id can return several *different* venues and
+     * leave the caller guessing which was meant. A link without a type still has to ask
+     * for all three, and relation is included because the old query omitted it entirely,
+     * making a relation-mapped venue impossible to import.
      */
-    fun venueById(osmId: Long, timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS): String =
-        """
+    fun venueById(
+        osmId: Long,
+        elementType: String? = null,
+        timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS
+    ): String {
+        val clauses = when (elementType) {
+            ELEMENT_NODE -> listOf("node(id:$osmId);")
+            ELEMENT_WAY -> listOf("way(id:$osmId);")
+            ELEMENT_RELATION -> listOf("relation(id:$osmId);")
+            else -> listOf("node(id:$osmId);", "way(id:$osmId);", "relation(id:$osmId);")
+        }.joinToString("\n") { "  $it" }
+
+        return """
         [out:json][timeout:$timeoutSeconds];
         (
-          node(id:$osmId);
-          way(id:$osmId);
+        $clauses
         );
         out center tags;
         """.trimIndent()
+    }
+
+    const val ELEMENT_NODE = "n"
+    const val ELEMENT_WAY = "w"
+    const val ELEMENT_RELATION = "r"
     /**
      * One exact-match clause per amenity type, for both nodes and ways.
      *

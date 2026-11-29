@@ -60,6 +60,8 @@ data class NominatimVenueDto(
     val lat: String? = null,
     val lon: String? = null,
     @SerializedName("osm_id") val osmId: Long? = null,
+    /** "node", "way" or "relation" - the id alone does not say which. */
+    @SerializedName("osm_type") val osmType: String? = null,
     @SerializedName("class") val osmClass: String? = null,
     val type: String? = null,
     val address: NominatimAddressDto? = null,
@@ -176,7 +178,8 @@ object NominatimClient {
                 latitude = latitude,
                 longitude = longitude,
                 venueType = venueType,
-                sourceType = Restaurant.SOURCE_OSM
+                sourceType = Restaurant.SOURCE_OSM,
+                osmType = dto.osmType?.trim()?.lowercase().orEmpty()
             )
         }.distinctBy { it.osmId }
 

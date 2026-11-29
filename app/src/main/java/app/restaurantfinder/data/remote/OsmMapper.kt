@@ -1,5 +1,6 @@
 package app.restaurantfinder.data.remote
 
+import app.restaurantfinder.data.GeoPoint
 import app.restaurantfinder.data.Restaurant
 
 /**
@@ -47,7 +48,63 @@ object OsmMapper {
             // somehow absent from the response.
             venueType = tags["amenity"]?.trim()?.takeIf { it.isNotEmpty() }
                 ?: Restaurant.VENUE_RESTAURANT,
-            sourceType = Restaurant.SOURCE_OSM
+            sourceType = Restaurant.SOURCE_OSM,
+            osmType = element.type?.trim()?.lowercase().orEmpty()
+        )
+    }
+
+    /**
+     * Maps one element fetched by id, for resolving a venue from a shared review link.
+     *
+     * Looser than [toRestaurant] on purpose. That one drops an element with no `name` tag
+     * or no coordinates, which is right for a neighbourhood search: such a row would be
+     * unusable in a list of places. But a by-id fetch is not a search - the caller asked
+     * for this specific element and the link already supplies a name and, usually,
+     * coordinates. Dropping the element here meant discarding a *successful* lookup of a
+     * way-mapped venue simply because the way carried no name, and falling back to a
+     * sparse placeholder instead.
+     *
+     * [fallbackName] and [fallbackPoint] come from the link. The result is unlocated only
+     * when neither OSM nor the link knows where the place is.
+     */
+    fun toSharedVenue(
+        response: OverpassResponse,
+        osmId: Long,
+        fallbackName: String,
+        fallbackAddress: String,
+        fallbackPoint: GeoPoint?
+    ): Restaurant? {
+        val elements = response.elements.orEmpty().filter { it.id == osmId }
+        if (elements.isEmpty()) return null
+
+        // Node and way ids come from separate spaces, so a type-less query for an id can
+        // return two different real venues. Preferring the one whose name matches the
+        // link stops the wrong place being imported under a plausible name.
+        val element = elements.firstOrNull { candidate ->
+            candidate.tags?.get("name")?.trim().equals(fallbackName.trim(), ignoreCase = true)
+        } ?: elements.first()
+
+        val tags = element.tags.orEmpty()
+        val point = element.lat?.let { lat ->
+            element.lon?.let { lon -> GeoPoint(lat, lon) }
+        }
+            ?: element.center?.let { centre ->
+                centre.lat?.let { lat -> centre.lon?.let { lon -> GeoPoint(lat, lon) } }
+            }
+            ?: fallbackPoint
+
+        return Restaurant(
+            osmId = osmId,
+            name = tags["name"]?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackName,
+            cuisine = parseCuisine(tags["cuisine"]),
+            address = parseAddress(tags).ifBlank { fallbackAddress },
+            latitude = point?.latitude ?: 0.0,
+            longitude = point?.longitude ?: 0.0,
+            venueType = tags["amenity"]?.trim()?.takeIf { it.isNotEmpty() }
+                ?: Restaurant.VENUE_RESTAURANT,
+            sourceType = Restaurant.SOURCE_OSM,
+            hasLocation = point != null,
+            osmType = element.type?.trim()?.lowercase().orEmpty()
         )
     }
 
@@ -93,5 +150,6 @@ object OsmMapper {
             .joinToString(", ")
     }
 
-    private const val UNKNOWN_CUISINE = "Unknown"
+    /** Shared with the link-import path, which also has no cuisine to work from. */
+    internal const val UNKNOWN_CUISINE = "Unknown"
 }
