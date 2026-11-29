@@ -23,6 +23,9 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
@@ -64,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.restaurantfinder.data.DeviceLocationProvider
 import app.restaurantfinder.data.Restaurant
+import app.restaurantfinder.data.RestaurantRepository
 import app.restaurantfinder.ui.NameSearchUiState
 import app.restaurantfinder.ui.RefreshUiState
 import app.restaurantfinder.ui.RestaurantListItem
@@ -82,6 +86,9 @@ private const val TAB_MAP = 1
 private const val ALL_CUISINES_LABEL = "All cuisines"
 private const val ALL_TYPES_LABEL = "All types"
 private const val ALL_COLLECTIONS_LABEL = "All restaurants"
+
+/** Thresholds offered by the rating filter. 0 is "any" and needs no chip of its own. */
+private val MIN_RATING_OPTIONS = (1..RestaurantRepository.MAX_RATING).toList()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -342,7 +349,37 @@ fun RestaurantListScreen(
                                 label = { Text("Visited") }
                             )
                         }
+                        // Rating joins this row rather than becoming a third pair of
+                        // dropdowns: the row already scrolls sideways, so it costs no
+                        // height on a phone - and height in this panel is exactly what
+                        // pushed the restaurant list off screen the last time it grew.
+                        items(MIN_RATING_OPTIONS) { stars ->
+                            FilterChip(
+                                selected = filter.minRating == stars,
+                                // Tapping the active one clears it, the same gesture the
+                                // detail screen's stars use to get back to unrated.
+                                onClick = {
+                                    viewModel.onMinRatingChange(
+                                        if (filter.minRating == stars) 0 else stars
+                                    )
+                                },
+                                label = { Text("$stars+ ★") }
+                            )
+                        }
                     }
+
+                    // Its own full-width row: a name is awkward to read and edit in half
+                    // a screen width, and unlike the chips it has no short form.
+                    OutlinedTextField(
+                        value = filter.reviewer,
+                        onValueChange = viewModel::onReviewerChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        placeholder = { Text("Search by reviewer") },
+                        leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        singleLine = true
+                    )
                 }
             }
 
@@ -384,6 +421,7 @@ fun RestaurantListScreen(
                         onRestaurantClick(restaurant.id)
                     },
                     onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onToggleVisited = { viewModel.toggleVisited(it) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -397,6 +435,7 @@ private fun RestaurantList(
     isFiltered: Boolean,
     onRestaurantClick: (Restaurant) -> Unit,
     onToggleFavorite: (Restaurant) -> Unit,
+    onToggleVisited: (Restaurant) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (restaurants.isEmpty()) {
@@ -413,7 +452,8 @@ private fun RestaurantList(
             RestaurantRow(
                 item = item,
                 onClick = { onRestaurantClick(item.restaurant) },
-                onToggleFavorite = { onToggleFavorite(item.restaurant) }
+                onToggleFavorite = { onToggleFavorite(item.restaurant) },
+                onToggleVisited = { onToggleVisited(item.restaurant) }
             )
         }
     }
@@ -589,7 +629,8 @@ private fun EmptyState(isFiltered: Boolean, modifier: Modifier = Modifier) {
 private fun RestaurantRow(
     item: RestaurantListItem,
     onClick: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    onToggleVisited: () -> Unit
 ) {
     val restaurant = item.restaurant
 
@@ -626,11 +667,28 @@ private fun RestaurantRow(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (restaurant.isVisited) {
+                // Tappable, and always present. It used to appear only once a place was
+                // already visited, which meant the one place you could set it was the
+                // detail screen - and nothing on the row hinted that the state existed.
+                IconButton(onClick = onToggleVisited) {
                     Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = "Visited",
-                        tint = MaterialTheme.colorScheme.primary
+                        imageVector = if (restaurant.isVisited) {
+                            Icons.Filled.Visibility
+                        } else {
+                            Icons.Filled.VisibilityOff
+                        },
+                        contentDescription = if (restaurant.isVisited) {
+                            "Visited. Tap to unmark"
+                        } else {
+                            "Not visited. Tap to mark as visited"
+                        },
+                        tint = if (restaurant.isVisited) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            // Dimmed rather than hidden, so "not visited" is legible
+                            // without competing with the heart beside it.
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        }
                     )
                 }
                 IconButton(onClick = onToggleFavorite) {
